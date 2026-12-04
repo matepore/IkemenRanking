@@ -241,3 +241,51 @@ func TestDatabaseMigratesLegacyFightResultsWithoutLoss(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	if len(isolated) != 0 { t.Fatalf("legacy result leaked into new tournament: %#v", isolated) }
 }
+
+func TestPersistentRunnerReadsAndWritesOnlyItsTournament(t *testing.T) {
+	ctx := context.Background()
+	database, err := OpenDatabase(filepath.Join(t.TempDir(), "results.db"))
+	if err != nil { t.Fatal(err) }
+	defer database.Close()
+
+	first, err := database.CreateTournament(ctx, Tournament{
+		Format: TournamentRoundRobin, Name: "First", Status: TournamentInProgress,
+		Participants: []string{"A", "B", "C"},
+	})
+	if err != nil { t.Fatal(err) }
+	second, err := database.CreateTournament(ctx, Tournament{
+		Format: TournamentRoundRobin, Name: "Second", Status: TournamentInProgress,
+		Participants: []string{"A", "B", "C"},
+	})
+	if err != nil { t.Fatal(err) }
+	if err := database.UpsertFightForTournament(ctx, first.ID, tournament.MatchRecord{
+		Match: tournament.Match{Player1: "A", Player2: "B"},
+		Result: ikemen.MatchResult{Player1Wins: 2, Winner: "A"},
+	}); err != nil { t.Fatal(err) }
+	if err := database.UpsertFightForTournament(ctx, second.ID, tournament.MatchRecord{
+		Match: tournament.Match{Player1: "A", Player2: "B"},
+		Result: ikemen.MatchResult{Player2Wins: 2, Winner: "B"},
+	}); err != nil { t.Fatal(err) }
+
+	config := tournament.Config{
+		TournamentID: first.ID, Participants: []string{"A", "B", "C"},
+		AILevel: 8, RoundsToWin: 2,
+	}
+	calls := 0
+	_, err = tournament.RunPersistent(ctx, config, database, false,
+		func(_ context.Context, match ikemen.MatchConfig) (ikemen.MatchResult, error) {
+			calls++
+			return ikemen.MatchResult{Player1Wins: 2, Winner: match.Player1}, nil
+		}, nil)
+	if err != nil { t.Fatal(err) }
+	if calls != 2 { t.Fatalf("runner executed %d fights, want 2", calls) }
+
+	firstResults, err := database.ListTournamentFightsForParticipants(ctx, first.ID, []string{"A", "B", "C"})
+	if err != nil { t.Fatal(err) }
+	secondResults, err := database.ListTournamentFightsForParticipants(ctx, second.ID, []string{"A", "B", "C"})
+	if err != nil { t.Fatal(err) }
+	if len(firstResults) != 3 { t.Fatalf("first tournament has %d saved results, want 3", len(firstResults)) }
+	if len(secondResults) != 1 || secondResults[0].Result.Winner != "B" {
+		t.Fatalf("second tournament result was affected: %#v", secondResults)
+	}
+}
