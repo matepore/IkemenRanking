@@ -203,7 +203,15 @@ func (database *Database) UpdateTournament(ctx context.Context, tournament Tourn
 
 // DeleteTournament deletes only the tournament identified by ID.
 func (database *Database) DeleteTournament(ctx context.Context, id string) error {
-	result, err := database.db.ExecContext(ctx, "DELETE FROM tournaments WHERE id = ?", id)
+	if strings.TrimSpace(id) == "" {
+		return fmt.Errorf("tournament ID is required")
+	}
+	tx, err := database.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("could not start tournament deletion: %w", err)
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, "DELETE FROM tournaments WHERE id = ?", id)
 	if err != nil {
 		return fmt.Errorf("could not delete tournament: %w", err)
 	}
@@ -213,6 +221,12 @@ func (database *Database) DeleteTournament(ctx context.Context, id string) error
 	}
 	if affected == 0 {
 		return fmt.Errorf("tournament %q does not exist", id)
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM fights WHERE tournament_id = ?", id); err != nil {
+		return fmt.Errorf("could not delete tournament fight results: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("could not commit tournament deletion: %w", err)
 	}
 	return nil
 }
