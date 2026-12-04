@@ -171,3 +171,66 @@ func TestDatabaseReplacingWinnerKeepsOneUniqueMatchup(t *testing.T){
  records,err:=database.ListAllFights(ctx);if err!=nil{t.Fatal(err)}
  if len(records)!=1||records[0].Result.Winner!="B"{t.Fatalf("expected one matchup with B as current winner, got %#v",records)}
 }
+
+func TestTournamentFightResultsAreIsolated(t *testing.T) {
+	ctx := context.Background()
+	database, err := OpenDatabase(filepath.Join(t.TempDir(), "results.db"))
+	if err != nil { t.Fatal(err) }
+	defer database.Close()
+
+	first := tournament.MatchRecord{Match: tournament.Match{Player1: "Ryu", Player2: "Ken"}, Result: ikemen.MatchResult{Player1Wins: 2, Winner: "Ryu", Stage: "Dojo"}}
+	second := tournament.MatchRecord{Match: tournament.Match{Player1: "Ryu", Player2: "Ken"}, Result: ikemen.MatchResult{Player2Wins: 2, Winner: "Ken", Stage: "Temple"}}
+	if err := database.UpsertFightForTournament(ctx, "cup-one", first); err != nil { t.Fatal(err) }
+	if err := database.UpsertFightForTournament(ctx, "cup-two", second); err != nil { t.Fatal(err) }
+
+	one, err := database.ListTournamentFightsForParticipants(ctx, "cup-one", []string{"Ryu", "Ken"})
+	if err != nil { t.Fatal(err) }
+	two, err := database.ListTournamentFightsForParticipants(ctx, "cup-two", []string{"Ryu", "Ken"})
+	if err != nil { t.Fatal(err) }
+	if len(one) != 1 || one[0].Result.Winner != "Ryu" || one[0].Result.Stage != "Dojo" {
+		t.Fatalf("first tournament result changed: %#v", one)
+	}
+	if len(two) != 1 || two[0].Result.Winner != "Ken" || two[0].Result.Stage != "Temple" {
+		t.Fatalf("second tournament result changed: %#v", two)
+	}
+	if err := database.DeleteTournament(ctx, "cup-one"); err == nil {
+		t.Fatal("DeleteTournament() unexpectedly deleted an unregistered tournament")
+	}
+	stillThere, err := database.ListTournamentAllFights(ctx, "cup-two")
+	if err != nil || len(stillThere) != 1 || stillThere[0].Result.Winner != "Ken" {
+		t.Fatalf("other tournament's fight was affected: %#v, %v", stillThere, err)
+	}
+}
+
+func TestDatabaseMigratesLegacyFightResultsWithoutLoss(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	database, err := OpenDatabase(path)
+	if err != nil { t.Fatal(err) }
+	_, err = database.db.ExecContext(ctx, "DROP TABLE fights")
+	if err != nil { t.Fatal(err) }
+	_, err = database.db.ExecContext(ctx, `CREATE TABLE fights (
+		player1_key TEXT NOT NULL, player2_key TEXT NOT NULL,
+		player1 TEXT NOT NULL, player2 TEXT NOT NULL,
+		player1_wins INTEGER NOT NULL, player2_wins INTEGER NOT NULL,
+		draws INTEGER NOT NULL, winner TEXT NOT NULL DEFAULT '',
+		is_draw INTEGER NOT NULL, stage TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL,
+		PRIMARY KEY (player1_key, player2_key), CHECK (player1_key < player2_key))`)
+	if err != nil { t.Fatal(err) }
+	_, err = database.db.ExecContext(ctx, `INSERT INTO fights VALUES
+		('ken','ryu','Ken','Ryu',1,2,0,'Ryu',0,'Old Dojo','2026-01-01T00:00:00Z')`)
+	if err != nil { t.Fatal(err) }
+	if err := database.Close(); err != nil { t.Fatal(err) }
+
+	database, err = OpenDatabase(path)
+	if err != nil { t.Fatalf("OpenDatabase() migration error = %v", err) }
+	defer database.Close()
+	legacy, err := database.ListFightsForParticipants(ctx, []string{"Ken", "Ryu"})
+	if err != nil { t.Fatal(err) }
+	if len(legacy) != 1 || legacy[0].Result.Winner != "Ryu" || legacy[0].Result.Stage != "Old Dojo" {
+		t.Fatalf("legacy result was not preserved: %#v", legacy)
+	}
+	isolated, err := database.ListTournamentFightsForParticipants(ctx, "new-tournament", []string{"Ken", "Ryu"})
+	if err != nil { t.Fatal(err) }
+	if len(isolated) != 0 { t.Fatalf("legacy result leaked into new tournament: %#v", isolated) }
+}
