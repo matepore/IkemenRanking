@@ -26,3 +26,22 @@ func EnsureResultsDirForExecutable(executablePath string) (string, error) {
 	}
 	return dir, nil
 }
+
+// EnsureInstallationResultsDir creates the results directory inside an Ikemen GO installation.
+func EnsureInstallationResultsDir(installationDir string) (string, error) {
+	if installationDir == "" {
+		return "", fmt.Errorf("Ikemen GO installation directory is empty")
+	}
+	info, err := os.Stat(installationDir)
+	if err != nil {
+		return "", fmt.Errorf("could not access Ikemen GO installation directory: %w", err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("Ikemen GO installation path is not a directory")
+	}
+	dir := filepath.Join(installationDir, "results")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("could not create Ikemen GO results directory: %w", err)
+	}
+	return dir, nil
+}
