@@ -76,3 +76,23 @@ func TestCreateTournamentRejectsInvalidMetadata(t *testing.T) {
 		})
 	}
 }
+
+func TestTournamentDefaultsMissingStateToEmptyObject(t *testing.T) {
+	ctx := context.Background()
+	database, err := OpenDatabase(filepath.Join(t.TempDir(), "results.db"))
+	if err != nil { t.Fatal(err) }
+	defer database.Close()
+
+	item, err := database.CreateTournament(ctx, Tournament{
+		Format: TournamentRoundRobin, Name: "Default state",
+		Status: TournamentInProgress, Participants: []string{"Ryu", "Ken"},
+	})
+	if err != nil { t.Fatalf("CreateTournament() error = %v", err) }
+	if string(item.State) != "{}" { t.Fatalf("created state = %q, want {}", item.State) }
+
+	item.State = nil
+	if err := database.UpdateTournament(ctx, item); err != nil { t.Fatalf("UpdateTournament() error = %v", err) }
+	loaded, err := database.GetTournament(ctx, item.ID)
+	if err != nil { t.Fatal(err) }
+	if string(loaded.State) != "{}" { t.Fatalf("updated state = %q, want {}", loaded.State) }
+}
