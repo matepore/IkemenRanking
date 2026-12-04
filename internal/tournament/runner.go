@@ -10,6 +10,7 @@ import (
 
 type Config struct {
 	InstallationDir string
+	TournamentID    string
 	ExecutablePath  string
 	Participants    []string
 	AILevel         int
@@ -31,6 +32,12 @@ type MatchRunner func(context.Context, ikemen.MatchConfig) (ikemen.MatchResult, 
 type FightStore interface {
 	ListFightsForParticipants(context.Context, []string) ([]MatchRecord, error)
 	UpsertFight(context.Context, MatchRecord) error
+}
+
+// TournamentFightStore optionally scopes persisted results to one tournament.
+type TournamentFightStore interface {
+	ListTournamentFightsForParticipants(context.Context, string, []string) ([]MatchRecord, error)
+	UpsertFightForTournament(context.Context, string, MatchRecord) error
 }
 
 type Progress struct {
@@ -96,7 +103,13 @@ func run(
 
 	saved := make(map[string]MatchRecord, len(matches))
 	if store != nil {
-		existing, err := store.ListFightsForParticipants(ctx, config.Participants)
+		var existing []MatchRecord
+		var err error
+		if scoped, ok := store.(TournamentFightStore); ok && strings.TrimSpace(config.TournamentID) != "" {
+			existing, err = scoped.ListTournamentFightsForParticipants(ctx, config.TournamentID, config.Participants)
+		} else {
+			existing, err = store.ListFightsForParticipants(ctx, config.Participants)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("could not load saved fight results: %w", err)
 		}
@@ -148,7 +161,14 @@ func run(
 		}
 		record := MatchRecord{Index: index + 1, Match: match, Result: result}
 		if store != nil {
-			if err := store.UpsertFight(ctx, record); err != nil {
+			var persistErr error
+			if scoped, ok := store.(TournamentFightStore); ok && strings.TrimSpace(config.TournamentID) != "" {
+				persistErr = scoped.UpsertFightForTournament(ctx, config.TournamentID, record)
+			} else {
+				persistErr = store.UpsertFight(ctx, record)
+			}
+			if persistErr != nil {
+				err := persistErr
 				return collectRecords(matches, saved), fmt.Errorf("could not persist fight %d of %d (%s vs %s): %w",
 					index+1, len(matches), match.Player1, match.Player2, err)
 			}
