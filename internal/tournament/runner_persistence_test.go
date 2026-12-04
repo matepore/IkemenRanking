@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"path/filepath"
+
+	"github.com/matepore/IkemenRanking/internal/storage"
 
 	"github.com/matepore/IkemenRanking/internal/ikemen"
 )
@@ -141,4 +144,34 @@ func TestRunPersistentKeepsOldResultWhenReplayFails(t *testing.T) {
 	if got := store.records[key].Result.Stage; got != "Old stage" {
 		t.Fatalf("failed replay replaced saved stage with %q", got)
 	}
+}
+
+func TestRunPersistentScopesResultsToTournament(t *testing.T) {
+	ctx := context.Background()
+	database, err := storage.OpenDatabase(filepath.Join(t.TempDir(), "results.db"))
+	if err != nil { t.Fatal(err) }
+	defer database.Close()
+
+	old := MatchRecord{Match: Match{Player1: "A", Player2: "B"}, Result: ikemen.MatchResult{Player1Wins: 2, Winner: "A"}}
+	if err := database.UpsertFightForTournament(ctx, "first", old); err != nil { t.Fatal(err) }
+	if err := database.UpsertFightForTournament(ctx, "second", MatchRecord{
+		Match: Match{Player1: "A", Player2: "B"}, Result: ikemen.MatchResult{Player2Wins: 2, Winner: "B"},
+	}); err != nil { t.Fatal(err) }
+
+	config := persistentTestConfig()
+	config.TournamentID = "first"
+	calls := 0
+	_, err = RunPersistent(ctx, config, database, false, func(_ context.Context, match ikemen.MatchConfig) (ikemen.MatchResult, error) {
+		calls++
+		return ikemen.MatchResult{Player1Wins: 2, Winner: match.Player1}, nil
+	}, nil)
+	if err != nil { t.Fatal(err) }
+	if calls != 2 { t.Fatalf("runner executed %d fights, want only the two unsaved matchups", calls) }
+
+	first, err := database.ListTournamentFightsForParticipants(ctx, "first", []string{"A", "B"})
+	if err != nil { t.Fatal(err) }
+	second, err := database.ListTournamentFightsForParticipants(ctx, "second", []string{"A", "B"})
+	if err != nil { t.Fatal(err) }
+	if len(first) != 1 || first[0].Result.Winner != "A" { t.Fatalf("first tournament result changed: %#v", first) }
+	if len(second) != 1 || second[0].Result.Winner != "B" { t.Fatalf("second tournament result was overwritten: %#v", second) }
 }
