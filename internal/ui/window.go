@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -381,9 +382,28 @@ func NewMainWindow(application fyne.App) fyne.Window {
 			dialog.ShowError(err, window)
 			return
 		}
+		initialState, err := json.Marshal(map[string]any{"total_matchups": totalFightCount, "completed_matchups": 0})
+		if err != nil {
+			_ = database.Close()
+			dialog.ShowError(err, window)
+			return
+		}
+		savedTournament, err := database.CreateTournament(context.Background(), storage.Tournament{
+			Format: storage.TournamentRoundRobin,
+			Name: fmt.Sprintf("Round-robin %s", time.Now().Format("2006-01-02 15:04")),
+			Status: storage.TournamentInProgress,
+			Participants: participants,
+			State: initialState,
+		})
+		if err != nil {
+			_ = database.Close()
+			dialog.ShowError(err, window)
+			return
+		}
 
 		config := tournament.Config{
 			InstallationDir: installationDir,
+			TournamentID: savedTournament.ID,
 			ExecutablePath: executablePath,
 			Participants: participants,
 			AILevel: ai,
@@ -417,7 +437,7 @@ func NewMainWindow(application fyne.App) fyne.Window {
 				lastProgress = progress
 				// The fight has already been persisted when this callback runs.
 				// Refresh the global report immediately so it stays current during a tournament.
-				if _, err := exportGlobalRanking(context.Background(), database, outputDirectory); err != nil {
+				if _, err := exportGlobalRanking(context.Background(), database, outputDirectory, savedTournament.ID); err != nil {
 					progressExportErr = errors.Join(progressExportErr, err)
 				}
 				fyne.Do(func() {
@@ -437,9 +457,28 @@ func NewMainWindow(application fyne.App) fyne.Window {
 				})
 			})
 
-			// Final refresh also covers runs in which every matchup was skipped.
-			standings, finalExportErr := exportGlobalRanking(context.Background(), database, outputDirectory)
-			exportErr := errors.Join(progressExportErr, finalExportErr)
+			// Persist lifecycle status and progress before refreshing the report.
+			state, stateErr := json.Marshal(map[string]any{
+				"total_matchups": totalFightCount,
+				"completed_matchups": len(records),
+				"played_matchups": lastProgress.Played,
+				"skipped_matchups": lastProgress.Skipped,
+			})
+			updatedTournament, loadTournamentErr := database.GetTournament(context.Background(), savedTournament.ID)
+			var lifecycleErr error
+			if stateErr != nil {
+				lifecycleErr = stateErr
+			} else if loadTournamentErr != nil {
+				lifecycleErr = loadTournamentErr
+			} else {
+				updatedTournament.State = state
+				if runErr == nil {
+					updatedTournament.Status = storage.TournamentCompleted
+				}
+				lifecycleErr = database.UpdateTournament(context.Background(), updatedTournament)
+			}
+			standings, finalExportErr := exportGlobalRanking(context.Background(), database, outputDirectory, savedTournament.ID)
+			exportErr := errors.Join(progressExportErr, finalExportErr, lifecycleErr)
 
 			fyne.Do(func() {
 				defer cancel()
@@ -543,8 +582,8 @@ func NewMainWindow(application fyne.App) fyne.Window {
 
  // exportGlobalRanking regenerates all reports from every current saved matchup.
  // It is called after each completed fight and once again when a run finishes.
-func exportGlobalRanking(ctx context.Context, database *storage.Database, outputDirectory string) ([]ranking.Standing, error) {
-	records, err := database.ListAllFights(ctx)
+func exportGlobalRanking(ctx context.Context, database *storage.Database, outputDirectory, tournamentID string) ([]ranking.Standing, error) {
+	records, err := database.ListTournamentAllFights(ctx, tournamentID)
 	if err != nil {
 		return nil, err
 	}
