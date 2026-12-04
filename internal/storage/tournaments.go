@@ -73,6 +73,9 @@ func validateTournament(tournament Tournament) error {
 
 // CreateTournament persists a new tournament without replacing any existing tournament.
 func (database *Database) CreateTournament(ctx context.Context, tournament Tournament) (Tournament, error) {
+	if len(tournament.State) == 0 {
+		tournament.State = json.RawMessage("{}")
+	}
 	if err := validateTournament(tournament); err != nil {
 		return Tournament{}, err
 	}
@@ -170,6 +173,9 @@ func (database *Database) ListTournaments(ctx context.Context, format string) ([
 func (database *Database) UpdateTournament(ctx context.Context, tournament Tournament) error {
 	if strings.TrimSpace(tournament.ID) == "" {
 		return fmt.Errorf("tournament ID is required")
+	}
+	if len(tournament.State) == 0 {
+		tournament.State = json.RawMessage("{}")
 	}
 	if err := validateTournament(tournament); err != nil {
 		return err
