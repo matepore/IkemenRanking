@@ -365,7 +365,12 @@ func NewMainWindow(application fyne.App) fyne.Window {
 			return
 		}
 		totalFightCount := len(plannedMatches)
-		outputDirectory, err := storage.EnsureInstallationResultsDir(installationDir)
+		installationResultsDir, err := storage.EnsureInstallationResultsDir(installationDir)
+		if err != nil {
+			dialog.ShowError(err, window)
+			return
+		}
+		outputDirectory, err := storage.EnsureTournamentFormatDir(installationResultsDir, "round-robin")
 		if err != nil {
 			dialog.ShowError(err, window)
 			return
