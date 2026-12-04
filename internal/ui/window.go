@@ -382,6 +382,43 @@ func NewMainWindow(application fyne.App) fyne.Window {
 			dialog.ShowError(err, window)
 			return
 		}
+		existingTournaments, err := database.ListTournaments(context.Background(), storage.TournamentRoundRobin)
+		if err != nil {
+			_ = database.Close()
+			dialog.ShowError(err, window)
+			return
+		}
+		for _, existing := range existingTournaments {
+			if existing.Status == storage.TournamentInProgress {
+				_ = database.Close()
+				dialog.ShowInformation("Tournament already in progress",
+					"An unfinished round-robin tournament is already saved. Its results will not be overwritten. Delete that tournament before starting another one.",
+					window)
+				return
+			}
+		}
+		if len(existingTournaments) > 0 {
+			_ = database.Close()
+			dialog.ShowConfirm("Overwrite saved tournament?",
+				"A completed round-robin tournament already exists. Starting a new one will replace its saved results and report.",
+				func(confirmed bool) {
+					if !confirmed { return }
+					replacementDB, openErr := storage.OpenResultsDatabase(outputDirectory)
+					if openErr != nil { dialog.ShowError(openErr, window); return }
+					for _, existing := range existingTournaments {
+						if deleteErr := replacementDB.DeleteTournament(context.Background(), existing.ID); deleteErr != nil {
+							_ = replacementDB.Close()
+							dialog.ShowError(deleteErr, window)
+							return
+						}
+					}
+					_ = replacementDB.Close()
+					tournamentRunButton.OnTapped()
+				}, window)
+			return
+		}
+		database, err = storage.OpenResultsDatabase(outputDirectory)
+		if err != nil { dialog.ShowError(err, window); return }
 		initialState, err := json.Marshal(map[string]any{"total_matchups": totalFightCount, "completed_matchups": 0})
 		if err != nil {
 			_ = database.Close()
