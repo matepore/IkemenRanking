@@ -365,7 +365,7 @@ func NewMainWindow(application fyne.App) fyne.Window {
 			return
 		}
 		totalFightCount := len(plannedMatches)
-		outputDirectory, err := storage.EnsureResultsDir()
+		outputDirectory, err := storage.EnsureInstallationResultsDir(installationDir)
 		if err != nil {
 			dialog.ShowError(err, window)
 			return
