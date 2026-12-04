@@ -193,9 +193,16 @@ func TestTournamentFightResultsAreIsolated(t *testing.T) {
 	if len(two) != 1 || two[0].Result.Winner != "Ken" || two[0].Result.Stage != "Temple" {
 		t.Fatalf("second tournament result changed: %#v", two)
 	}
-	if err := database.DeleteTournament(ctx, "cup-one"); err == nil {
-		t.Fatal("DeleteTournament() unexpectedly deleted an unregistered tournament")
-	}
+	registered, err := database.CreateTournament(ctx, Tournament{
+		Format: TournamentRoundRobin, Name: "Cup one", Status: TournamentCompleted,
+		Participants: []string{"Ryu", "Ken"},
+	})
+	if err != nil { t.Fatal(err) }
+	if err := database.UpsertFightForTournament(ctx, registered.ID, first); err != nil { t.Fatal(err) }
+	if err := database.DeleteTournament(ctx, registered.ID); err != nil { t.Fatal(err) }
+	deleted, err := database.ListTournamentAllFights(ctx, registered.ID)
+	if err != nil { t.Fatal(err) }
+	if len(deleted) != 0 { t.Fatalf("deleted tournament still has fight results: %#v", deleted) }
 	stillThere, err := database.ListTournamentAllFights(ctx, "cup-two")
 	if err != nil || len(stillThere) != 1 || stillThere[0].Result.Winner != "Ken" {
 		t.Fatalf("other tournament's fight was affected: %#v, %v", stillThere, err)
