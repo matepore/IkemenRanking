@@ -473,7 +473,23 @@ func NewMainWindow(application fyne.App) fyne.Window {
 			records, runErr := tournament.RunPersistentWithControl(ctx, config, database, replay, ikemen.RunMatch, func(progress tournament.Progress) {
 				lastProgress = progress
 				// The fight has already been persisted when this callback runs.
-				// Refresh the global report immediately so it stays current during a tournament.
+				// Persist lifecycle metadata so an interrupted process retains accurate progress.
+				if state, stateErr := json.Marshal(map[string]any{
+					"total_matchups": totalFightCount,
+					"completed_matchups": progress.Completed,
+					"played_matchups": progress.Played,
+					"skipped_matchups": progress.Skipped,
+				}); stateErr != nil {
+					progressExportErr = errors.Join(progressExportErr, stateErr)
+				} else if current, loadErr := database.GetTournament(context.Background(), savedTournament.ID); loadErr != nil {
+					progressExportErr = errors.Join(progressExportErr, loadErr)
+				} else {
+					current.State = state
+					if updateErr := database.UpdateTournament(context.Background(), current); updateErr != nil {
+						progressExportErr = errors.Join(progressExportErr, updateErr)
+					}
+				}
+				// Refresh this tournament's report immediately after each completed matchup.
 				if _, err := exportGlobalRanking(context.Background(), database, outputDirectory, savedTournament.ID); err != nil {
 					progressExportErr = errors.Join(progressExportErr, err)
 				}
