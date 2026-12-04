@@ -13,7 +13,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const databaseSchemaVersion = 1
+const databaseSchemaVersion = 2
 
 // Database stores the latest completed result for each unordered character pair.
 // The SQLite driver is pure Go, so SQLite is embedded in the application binary.
@@ -80,9 +80,6 @@ func (database *Database) initialize(ctx context.Context) error {
 	if version > databaseSchemaVersion {
 		return fmt.Errorf("database schema version %d is newer than supported version %d", version, databaseSchemaVersion)
 	}
-	if version == databaseSchemaVersion {
-		return nil
-	}
 	tx, err := database.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("could not start database schema transaction: %w", err)
@@ -100,6 +97,22 @@ func (database *Database) initialize(ctx context.Context) error {
 		"PRIMARY KEY (player1_key, player2_key), CHECK (player1_key < player2_key))"
 	if _, err := tx.ExecContext(ctx, schema); err != nil {
 		return fmt.Errorf("could not create fights table: %w", err)
+	}
+	tournamentSchema := `CREATE TABLE IF NOT EXISTS tournaments (
+		id TEXT PRIMARY KEY,
+		format TEXT NOT NULL CHECK (format IN ('round-robin', 'brackets')),
+		name TEXT NOT NULL,
+		status TEXT NOT NULL CHECK (status IN ('in_progress', 'completed')),
+		participants_json TEXT NOT NULL,
+		state_json TEXT NOT NULL,
+		created_at TEXT NOT NULL,
+		updated_at TEXT NOT NULL
+	)`
+	if _, err := tx.ExecContext(ctx, tournamentSchema); err != nil {
+		return fmt.Errorf("could not create tournaments table: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS tournaments_format_updated ON tournaments(format, updated_at DESC)"); err != nil {
+		return fmt.Errorf("could not index tournaments: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", databaseSchemaVersion)); err != nil {
 		return fmt.Errorf("could not set database schema version: %w", err)
