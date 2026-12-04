@@ -45,3 +45,21 @@ func EnsureInstallationResultsDir(installationDir string) (string, error) {
 	}
 	return dir, nil
 }
+
+ 
+// EnsureTournamentFormatDir creates a dedicated results directory for a supported format.
+func EnsureTournamentFormatDir(resultsDir, format string) (string, error) {
+	if resultsDir == "" {
+		return "", fmt.Errorf("results directory is empty")
+	}
+	switch format {
+	case "round-robin", "brackets":
+	default:
+		return "", fmt.Errorf("unsupported tournament format %q", format)
+	}
+	dir := filepath.Join(resultsDir, format)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("could not create %s results directory: %w", format, err)
+	}
+	return dir, nil
+}
