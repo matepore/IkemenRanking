@@ -41,3 +41,45 @@ func TestExportRankingHTMLKeepsOlderMatchupsWhenGlobalDataIncludesThem(t *testin
  content,err:=os.ReadFile(path);if err!=nil{t.Fatal(err)}
  for _,v:=range []string{"OldCharacter","OldOpponent","NewCharacter","NewOpponent"}{if !strings.Contains(string(content),v){t.Fatalf("report lost %q",v)}}
 }
+
+
+func TestExportBracketHTMLShowsRoundsByesAndChampion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bracket.html")
+	bracket := tournament.Bracket{
+		Participants: []string{"Ryu", "Ken", "Chun-Li"},
+		Rounds: []tournament.BracketRound{
+			{Number: 1, Name: "Semi-finals", Matches: []tournament.BracketMatch{
+				{Round: 1, Position: 1, Player1: "Ryu", Winner: "Ryu", Completed: true, IsBye: true},
+				{Round: 1, Position: 2, Player1: "Ken", Player2: "Chun-Li", Winner: "Ken", Completed: true},
+			}},
+			{Number: 2, Name: "Final", Matches: []tournament.BracketMatch{
+				{Round: 2, Position: 1, Player1: "Ryu", Player2: "Ken", Winner: "Ryu", Completed: true},
+			}},
+		},
+	}
+	if err := ExportBracketHTML(path, BracketReport{GeneratedAt: time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC), Bracket: bracket, Completed: true}); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil { t.Fatal(err) }
+	html := string(content)
+	for _, expected := range []string{"Tournament Bracket", "Semi-finals", "Final", "Bye · advances automatically", "Ryu", "Ken", "TOURNAMENT COMPLETE", "Champion"} {
+		if !strings.Contains(html, expected) { t.Errorf("bracket report missing %q", expected) }
+	}
+}
+
+func TestExportBracketHTMLEscapesParticipantNames(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bracket.html")
+	bracket := tournament.Bracket{
+		Participants: []string{"<script>alert(1)</script>", "Opponent"},
+		Rounds: []tournament.BracketRound{{Number: 1, Name: "Final", Matches: []tournament.BracketMatch{
+			{Round: 1, Position: 1, Player1: "<script>alert(1)</script>", Player2: "Opponent"},
+		}}},
+	}
+	if err := ExportBracketHTML(path, BracketReport{Bracket: bracket}); err != nil { t.Fatal(err) }
+	content, err := os.ReadFile(path)
+	if err != nil { t.Fatal(err) }
+	if strings.Contains(string(content), "<script>alert(1)</script>") || !strings.Contains(string(content), "&lt;script&gt;") {
+		t.Fatal("HTML escaping failed")
+	}
+}
