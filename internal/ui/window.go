@@ -294,10 +294,16 @@ func NewMainWindow(application fyne.App) fyne.Window {
 		totalFights, replayPreviouslyCompleted, retryCrashes,
 	)
 
+	newTournamentWindowButton := widget.NewButton("New tournament window", func() {
+		newWindow := NewMainWindow(application)
+		newWindow.SetIcon(AppIcon())
+		newWindow.Show()
+	})
 	header := newSectionCard(
 		"IkemenRanking",
 		"CPU-vs-CPU tournament manager",
 		container.NewVBox(
+			container.NewHBox(newTournamentWindowButton),
 			description,
 			widget.NewLabel("Ikemen GO folder"),
 			newPathRow(installationPathEntry, browseFolder),
@@ -530,6 +536,13 @@ func NewMainWindow(application fyne.App) fyne.Window {
 			if err != nil { _ = database.Close(); dialog.ShowError(err, window); return }
 			config.TournamentID = savedTournament.ID
 		}
+		releaseInstallation, lockErr := tournament.AcquireInstallationRun(installationDir)
+		if lockErr != nil {
+			if resumeID == "" { _ = database.DeleteTournament(context.Background(), savedTournament.ID) }
+			_ = database.Close()
+			dialog.ShowInformation("Installation already in use", lockErr.Error(), window)
+			return
+		}
 		ctx, cancel := context.WithCancel(context.Background())
 		tournamentCancel = cancel
 		tournamentPause = nil
@@ -559,6 +572,7 @@ func NewMainWindow(application fyne.App) fyne.Window {
 		status.SetText("Bracket tournament started.")
 		go func() {
 			defer database.Close()
+			defer releaseInstallation()
 			played := completedMatches
 			var lastResult ikemen.MatchResult
 			var persistErr error
@@ -754,6 +768,13 @@ func NewMainWindow(application fyne.App) fyne.Window {
 			RetryOnCrash: retryCrashes.Checked,
 		}
 		replay := replayPreviouslyCompleted.Checked
+		releaseInstallation, lockErr := tournament.AcquireInstallationRun(installationDir)
+		if lockErr != nil {
+			_ = database.DeleteTournament(context.Background(), savedTournament.ID)
+			_ = database.Close()
+			dialog.ShowInformation("Installation already in use", lockErr.Error(), window)
+			return
+		}
 		ctx, cancel := context.WithCancel(context.Background())
 		tournamentCancel = cancel
 		pauseController := &tournament.PauseController{}
@@ -771,6 +792,7 @@ func NewMainWindow(application fyne.App) fyne.Window {
 
 		go func() {
 			defer database.Close()
+			defer releaseInstallation()
 			lastProgress := tournament.Progress{Total: totalFightCount}
 			var progressExportErr error
 			records, runErr := tournament.RunPersistentWithControl(ctx, config, database, replay, ikemen.RunMatch, func(progress tournament.Progress) {
