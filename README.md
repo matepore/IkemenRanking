@@ -7,14 +7,22 @@ character rankings from their results.
 
 The application stores completed fight results in a local SQLite database under `results/`. The database is embedded through a pure-Go SQLite driver, so end users do not need to install SQLite separately.
 
-The application provides a Fyne desktop window to select an Ikemen GO
+The application provides a Fyne desktop interface to select an Ikemen GO
 installation and executable, read characters and stages from `data/select.def`,
-choose participants, and execute a round-robin CPU-vs-CPU tournament with one
-fight per unique pair. Tournament progress and standings are displayed in the
-UI. Each tournament exports a standalone dark HTML report plus separate
-fight-results and standings CSV files to a `results` directory beside the
-IkemenRanking executable. Installation paths can be entered directly or
-selected with **Browse**; invalid paths are reported inline.
+choose participants, and run either round-robin tournaments or single-elimination
+brackets. Tournament progress is displayed in the UI, and results are persisted
+in a local SQLite database under the selected installation's results directory.
+Round-robin tournaments export standings, fight-results CSV files, and a
+standalone dark HTML ranking report. Bracket tournaments export a separate HTML
+bracket report and can be resumed after an interruption without redrawing the
+bracket or replaying completed matches.
+
+Multiple tournament windows can be opened from the **New tournament window**
+control. Each window has independent selections and controls. Different Ikemen
+GO installations can run tournaments concurrently; the application prevents
+two windows from starting a tournament against the same installation at once.
+Installation paths can be entered directly or selected with **Browse**; invalid
+paths are reported inline.
 
 ## Development prerequisites
 
@@ -64,7 +72,7 @@ A plain `go build` does not add that Windows executable resource.
 - [Project progress and handoff](PROJECT_PROGRESS.md): detailed project state,
   decisions, milestones, verification history, and continuation instructions.
 
-Tournament execution can be paused safely between fights and resumed in the same session. Cancelling a tournament preserves every result already committed to SQLite. On a later launch, running the same participant selection resumes by skipping previously completed matchups. Enable **Replay previously completed fights** to run those pairs again; each successful replay replaces its prior result.
+Round-robin tournament execution can be paused safely between fights and resumed in the same session. Cancelling a tournament preserves every result already committed to SQLite. On a later launch, running the same participant selection resumes by skipping previously completed matchups. Enable **Replay previously completed fights** to run those pairs again; each successful replay replaces its prior result. Interrupted brackets can be resumed from **Saved tournaments** using **Resume selected bracket**.
 
 ## License
 
