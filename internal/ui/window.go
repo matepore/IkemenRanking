@@ -829,12 +829,12 @@ func NewMainWindow(application fyne.App) fyne.Window {
 							tournamentProgress.SetValue(float64(progress.Completed) / float64(progress.Total))
 						}
 						tournamentProgressLabel.SetText(fmt.Sprintf(
-							"Tournament progress: %d/%d processed — played %d, skipped %d. %s vs %s",
+							" Tournament progress: %d/%d processed — played %d, skipped %d. %s vs %s",
 							progress.Completed, progress.Total, progress.Played, progress.Skipped,
 							progress.Match.Player1, progress.Match.Player2,
 						))
-					}
-				})
+					})
+				}
 			}, pauseController, func() {
 				fyne.Do(func() {
 					status.SetText("Tournament paused. Resume to continue.")
