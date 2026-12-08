@@ -45,6 +45,18 @@ type processExitError struct {
 	logPath string
 }
 
+type matchLogError struct {
+	details string
+	logPath string
+	cause error
+}
+
+func (e *matchLogError) Error() string {
+	return fmt.Sprintf("%s (match log preserved at %s)", e.details, e.logPath)
+}
+
+func (e *matchLogError) Unwrap() error { return e.cause }
+
 func (e *processExitError) Error() string {
 	message := "Ikemen GO exited unexpectedly"
 	if e.details != "" {
@@ -88,11 +100,14 @@ func runWithCrashRetries(retry bool, run func() (MatchResult, error)) (MatchResu
 			return result, nil
 		}
 		var exitErr *processExitError
-		if !retry || !errors.As(err, &exitErr) || attempt >= MaxCrashRetries {
+		var logErr *matchLogError
+		retryable := errors.As(err, &exitErr) || errors.As(err, &logErr)
+		if !retry || !retryable || attempt >= MaxCrashRetries {
 			return MatchResult{}, err
 		}
-		// Intermediate crash logs are not needed once a retry is scheduled.
-		_ = os.Remove(exitErr.logPath)
+		// Intermediate logs are not needed once another attempt is scheduled.
+		if exitErr != nil { _ = os.Remove(exitErr.logPath) }
+		if logErr != nil { _ = os.Remove(logErr.logPath) }
 	}
 }
 
@@ -168,11 +183,19 @@ func runMatchAttempt(ctx context.Context, config MatchConfig) (MatchResult, erro
 
 	logData, err := os.ReadFile(logPath)
 	if err != nil {
-		return MatchResult{}, fmt.Errorf("could not read Ikemen GO match log at %s: %w", logPath, err)
+		return MatchResult{}, &matchLogError{
+			details: "could not read Ikemen GO match log",
+			logPath: logPath,
+			cause: err,
+		}
 	}
 	result, err := ParseMatchLog(string(logData))
 	if err != nil {
-		return MatchResult{}, fmt.Errorf("could not parse Ikemen GO match log: %w (log preserved at %s)", err, logPath)
+		return MatchResult{}, &matchLogError{
+			details: "could not parse Ikemen GO match log",
+			logPath: logPath,
+			cause: err,
+		}
 	}
 	_ = os.Remove(logPath)
 
