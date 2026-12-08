@@ -403,3 +403,22 @@ recover decisions, constraints, current state, and the next concrete actions.
 - Corrected README statements that still described the removed single-match test UI and the superseded Fyne CLI/package invocation.
 - Corrected the dialog history to describe the final Fyne picker implementation rather than the abandoned COM picker.
 - Windows packaging and runtime icon appearance were confirmed by the user. The final `go test ./...` result is still pending; do not mark the PR ready to merge until it is reported.
+
+
+## 19. Single-elimination brackets and multiple tournament windows
+
+- Added single-elimination bracket generation, round-by-round execution, winner advancement, bye handling, persistence after each completed match, and a standalone HTML bracket report.
+- Added durable bracket snapshots containing both the bracket and its original run configuration. Interrupted brackets can be resumed from **Saved tournaments** without redrawing or replaying completed matches.
+- Added bracket-state round-trip tests and installation execution-coordination tests.
+- Added **New tournament window**. Each window owns its participant selection, settings, progress display, pause/cancel controls, and saved-tournament selection.
+- Added a process-wide installation reservation. Different installation directories may run concurrently; a second window attempting to run against an installation already in use receives a clear message. The reservation is released when the run goroutine exits and is safe to release more than once.
+- Installation paths are normalized and symlinks are resolved when possible before checking reservations, reducing the chance of bypassing the guard by selecting the same installation through a different path.
+- Updated README with the two tournament formats, bracket recovery, and multiple-window behavior.
+- User verification: the user confirmed that round-robin and bracket execution work, bracket results are saved correctly, and bracket recovery works after closing and reopening the application. The user also identified a minor report issue: a completed bracket's HTML currently displays **In Progress**. This is acknowledged but intentionally deferred while concurrency support is completed.
+- Latest implementation commits:
+  - `9df5aa15b5fcf93e9b89b9c4f4e3bd0f5118cbef` — add per-installation tournament run coordination.
+  - `f086d209d4ebcab398d948e4317273e3450104d2` — test per-installation tournament coordination.
+  - `256b7753652f519311745bac20497a00602fa0b0` — enable independent tournament windows with per-installation execution locks.
+  - `954aa6e43eac000fa41f07bf3e616d214ceabc5d` — normalize installation paths for execution coordination.
+  - `48a663647291c240445c4bb380022e8f506170df` — document bracket tournaments and multiple installation windows.
+- Automated tests and multi-window concurrency behavior still require user-side verification on Windows. The assistant environment cannot run the repository's Go build or GUI tests.
