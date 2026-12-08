@@ -823,18 +823,18 @@ func NewMainWindow(application fyne.App) fyne.Window {
 				// Reports are generated once at completion. Rebuilding a report
 				// every N fights would repeatedly scan an ever-growing database
 				// and make million-match tournaments asymptotically slower.
-				if progress.Completed%50 == 0 || progress.Completed == progress.Total {
-					fyne.Do(func() {
-						if progress.Total > 0 {
-							tournamentProgress.SetValue(float64(progress.Completed) / float64(progress.Total))
-						}
-						tournamentProgressLabel.SetText(fmt.Sprintf(
-							" Tournament progress: %d/%d processed — played %d, skipped %d. %s vs %s",
-							progress.Completed, progress.Total, progress.Played, progress.Skipped,
-							progress.Match.Player1, progress.Match.Player2,
-						))
-					})
-				}
+				// Update the visible progress after every completed matchup. The
+				// runner serializes these callbacks even when fights run in parallel.
+				fyne.Do(func() {
+					if progress.Total > 0 {
+						tournamentProgress.SetValue(float64(progress.Completed) / float64(progress.Total))
+					}
+					tournamentProgressLabel.SetText(fmt.Sprintf(
+						" Tournament progress: %d/%d processed — played %d, skipped %d. %s vs %s",
+						progress.Completed, progress.Total, progress.Played, progress.Skipped,
+						progress.Match.Player1, progress.Match.Player2,
+					))
+				})
 			}, pauseController, func() {
 				fyne.Do(func() {
 					status.SetText("Tournament paused. Resume to continue.")
