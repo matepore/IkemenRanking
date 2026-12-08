@@ -48,6 +48,7 @@ func NewMainWindow(application fyne.App) fyne.Window {
 	var executablePath string
 	var tournamentCancel context.CancelFunc
 	var tournamentPause *tournament.PauseController
+	var refreshSavedTournaments func()
 	tournamentRunning := false
 
 	characters := make([]string, 0)
@@ -179,6 +180,9 @@ func NewMainWindow(application fyne.App) fyne.Window {
 			status.SetText(fmt.Sprintf("Loaded %d characters and %d stages. Select the tournament participants.", len(characters), len(stages)))
 		}
 		characterList.Refresh()
+		if refreshSavedTournaments != nil {
+			refreshSavedTournaments()
+		}
 		return nil
 	}
 
@@ -292,10 +296,18 @@ func NewMainWindow(application fyne.App) fyne.Window {
 	)
 	var savedTournamentByLabel = make(map[string]storage.Tournament)
 	var savedTournamentDirectoryByLabel = make(map[string]string)
+	var deleteSavedTournamentButton *widget.Button
 	savedTournamentSelect := widget.NewSelect(nil, nil)
 	savedTournamentSelect.PlaceHolder = "Select a saved tournament"
+	savedTournamentSelect.OnChanged = func(value string) {
+		if _, exists := savedTournamentByLabel[value]; exists {
+			deleteSavedTournamentButton.Enable()
+		} else {
+			deleteSavedTournamentButton.Disable()
+		}
+	}
 	savedTournamentStatus := widget.NewLabel("Select an Ikemen GO installation to inspect saved tournaments.")
-	refreshSavedTournaments := func() {
+	refreshSavedTournaments = func() {
 		savedTournamentByLabel = make(map[string]storage.Tournament)
 		savedTournamentDirectoryByLabel = make(map[string]string)
 		savedTournamentSelect.Options = nil
@@ -328,13 +340,16 @@ func NewMainWindow(application fyne.App) fyne.Window {
 				found++
 			}
 		}
-		if found == 0 { savedTournamentStatus.SetText("No saved tournaments found in this installation.") } else {
+		if found == 0 {
+			savedTournamentStatus.SetText("No saved tournaments found in this installation.")
+			deleteSavedTournamentButton.Disable()
+		} else {
 			savedTournamentStatus.SetText(fmt.Sprintf("%d saved tournament(s) found.", found))
 		}
 		savedTournamentSelect.Refresh()
 	}
 	refreshSavedTournamentsButton := widget.NewButton("Refresh saved tournaments", refreshSavedTournaments)
-	deleteSavedTournamentButton := widget.NewButton("Delete selected tournament", func() {
+	deleteSavedTournamentButton = widget.NewButton("Delete selected tournament", func() {
 		label := savedTournamentSelect.Selected
 		item, exists := savedTournamentByLabel[label]
 		if !exists { dialog.ShowInformation("Select a tournament", "Choose a saved tournament to delete.", window); return }
@@ -351,6 +366,7 @@ func NewMainWindow(application fyne.App) fyne.Window {
 				refreshSavedTournaments()
 			}, window)
 	})
+	deleteSavedTournamentButton.Disable()
 	savedTournamentsPanel := newSectionCard(
 		"Saved tournaments",
 		"Review or delete tournament data stored in the selected Ikemen GO installation",
