@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
 	"sync"
 
 	"github.com/matepore/IkemenRanking/internal/ikemen"
@@ -63,14 +62,12 @@ func RunBracket(ctx context.Context, bracket *Bracket, config Config, runMatch M
 					results <- job
 				}()
 			}
-			wg.Wait()
-			close(results)
-			completed := make([]bracketMatchResult, 0, len(batch))
-			for result := range results { completed = append(completed, result) }
-			sort.Slice(completed, func(i, j int) bool { return completed[i].matchIndex < completed[j].matchIndex })
-
 			var batchErr error
-			for _, completedMatch := range completed {
+			// Handle each completed fight immediately. Waiting for the slowest
+			// process in the batch before notifying the UI makes progress appear
+			// frozen even though other matches have already finished.
+			for range batch {
+				completedMatch := <-results
 				if completedMatch.err != nil {
 					batchErr = errors.Join(batchErr, fmt.Errorf("bracket round %d match %d (%s vs %s): %w",
 						roundIndex+1, completedMatch.matchIndex+1, completedMatch.match.Player1, completedMatch.match.Player2, completedMatch.err))
@@ -90,6 +87,8 @@ func RunBracket(ctx context.Context, bracket *Bracket, config Config, runMatch M
 					onProgress(roundIndex, completedMatch.matchIndex, completedMatch.result, *bracket)
 				}
 			}
+			wg.Wait()
+			close(results)
 			if batchErr != nil { return batchErr }
 			if err := ctx.Err(); err != nil { return err }
 		}
