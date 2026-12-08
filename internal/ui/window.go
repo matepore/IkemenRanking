@@ -539,6 +539,13 @@ func NewMainWindow(application fyne.App) fyne.Window {
 			if err != nil { _ = database.Close(); dialog.ShowError(err, window); return }
 			config.TournamentID = savedTournament.ID
 		}
+		releaseInstallation, lockErr := tournament.AcquireInstallationRun(installationDir)
+		if lockErr != nil {
+			if resumeID == "" { _ = database.DeleteTournament(context.Background(), savedTournament.ID) }
+			_ = database.Close()
+			dialog.ShowInformation("Installation already in use", lockErr.Error(), window)
+			return
+		}
 		ctx, cancel := context.WithCancel(context.Background())
 		tournamentCancel = cancel
 		tournamentPause = nil
@@ -567,6 +574,7 @@ func NewMainWindow(application fyne.App) fyne.Window {
 		rankingSummary.SetText("Single-elimination bracket is running.")
 		status.SetText("Bracket tournament started.")
 		go func() {
+			defer releaseInstallation()
 			defer database.Close()
 			played := completedMatches
 			var lastResult ikemen.MatchResult
@@ -762,6 +770,13 @@ func NewMainWindow(application fyne.App) fyne.Window {
 			ConcurrentMatches: parseConcurrentMatches(concurrentMatches.Selected),
 		}
 		replay := replayPreviouslyCompleted.Checked
+		releaseInstallation, lockErr := tournament.AcquireInstallationRun(installationDir)
+		if lockErr != nil {
+			_ = database.DeleteTournament(context.Background(), savedTournament.ID)
+			_ = database.Close()
+			dialog.ShowInformation("Installation already in use", lockErr.Error(), window)
+			return
+		}
 		ctx, cancel := context.WithCancel(context.Background())
 		tournamentCancel = cancel
 		pauseController := &tournament.PauseController{}
@@ -781,6 +796,7 @@ func NewMainWindow(application fyne.App) fyne.Window {
 			defer releaseInstallation()
 			defer database.Close()
 			lastProgress := tournament.Progress{Total: totalFightCount}
+			var progressExportErr error
 			records, runErr := tournament.RunPersistentWithControl(ctx, config, database, replay, ikemen.RunMatch, func(progress tournament.Progress) {
 				lastProgress = progress
 				// The fight has already been persisted when this callback runs.
@@ -848,7 +864,7 @@ func NewMainWindow(application fyne.App) fyne.Window {
 				lifecycleErr = database.UpdateTournament(context.Background(), updatedTournament)
 			}
 			standings, finalExportErr := exportGlobalRanking(context.Background(), database, outputDirectory, savedTournament.ID)
-			exportErr := errors.Join(finalExportErr, lifecycleErr)
+			exportErr := errors.Join(progressExportErr, finalExportErr, lifecycleErr)
 
 			fyne.Do(func() {
 				defer cancel()
