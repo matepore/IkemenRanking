@@ -422,3 +422,17 @@ recover decisions, constraints, current state, and the next concrete actions.
   - `954aa6e43eac000fa41f07bf3e616d214ceabc5d` — normalize installation paths for execution coordination.
   - `48a663647291c240445c4bb380022e8f506170df` — document bracket tournaments and multiple installation windows.
 - Automated tests and multi-window concurrency behavior still require user-side verification on Windows. The assistant environment cannot run the repository's Go build or GUI tests.
+
+
+## 20. Parallel Ikemen GO processes within a tournament
+
+- Clarified requirement: parallelism is multiple simultaneous Ikemen GO processes executing independent matchups belonging to one tournament, not multiple IkemenRanking windows.
+- Added `ConcurrentMatches` to tournament run configuration. A value of 1 preserves the original sequential runner; higher values enable bounded batches (hard cap 64) of independent round-robin fights.
+- Round-robin scheduling no longer materializes a second unbounded list of all pending fights. It builds one bounded worker batch at a time, waits for that batch, persists each successful result serially, and then schedules the next batch. Saved matchups are skipped when replay is disabled.
+- Added a **Parallel matches** UI setting (1, 2, 3, 4, 6, 8, 12, 16). The selected worker count is stored in new tournament configuration and in bracket snapshots for resumption.
+- Bracket runner executes independent matches concurrently within a round and does not begin the next round until the current round's matches are resolved. Each match's own result is passed to persistence; it no longer relies on a shared mutable result variable.
+- Reinstated the per-installation tournament reservation: independent tournaments in separate IkemenRanking windows cannot write into the same installation's results at once, while one tournament can launch several Ikemen GO processes itself.
+- Round-robin lifecycle metadata and UI progress are updated in batches; reports are generated once on completion instead of repeatedly scanning and exporting an ever-growing result set. Individual match results are still persisted immediately by the runner.
+- Added concurrency tests for round-robin worker bounds and default sequential behavior.
+- The previously acknowledged HTML bracket status label issue (completed tournament still showing **In Progress**) remains deferred, per the user's request.
+- The user has not yet tested this parallel execution implementation. Go tests, Windows GUI behavior, actual multiple-process startup, and resource usage remain to be verified.
