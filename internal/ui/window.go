@@ -595,10 +595,13 @@ func NewMainWindow(application fyne.App) fyne.Window {
 						persistErr = errors.Join(persistErr, reportErr); cancel(); return
 					}
 				}
+				completedCount := played
+				roundName := current.Rounds[roundIndex].Name
+				lastWinner := match.Winner
 				fyne.Do(func() {
-					if totalMatches > 0 { tournamentProgress.SetValue(float64(played) / float64(totalMatches)) }
-					tournamentProgressLabel.SetText(fmt.Sprintf("Bracket progress: %d/%d matches completed.", played, totalMatches))
-					rankingSummary.SetText(fmt.Sprintf("Round: %s\nLast winner: %s", current.Rounds[roundIndex].Name, match.Winner))
+					if totalMatches > 0 { tournamentProgress.SetValue(float64(completedCount) / float64(totalMatches)) }
+					tournamentProgressLabel.SetText(fmt.Sprintf("Bracket progress: %d/%d matches completed.", completedCount, totalMatches))
+					rankingSummary.SetText(fmt.Sprintf("Round: %s\\nLast winner: %s", roundName, lastWinner))
 				})
 			})
 			if persistErr != nil { runErr = errors.Join(runErr, persistErr) }
