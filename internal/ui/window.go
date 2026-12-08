@@ -63,6 +63,8 @@ func NewMainWindow(application fyne.App) fyne.Window {
 	stagePaths := map[string]string{ikemen.RandomStage: ikemen.RandomStage}
 	replayPreviouslyCompleted := widget.NewCheck("Replay previously completed fights", nil)
 	retryCrashes := widget.NewCheck("Retry fights if Ikemen GO crashes unexpectedly (up to 3 retries)", nil)
+	concurrentMatches := widget.NewSelect([]string{"1", "2", "3", "4", "6", "8", "12", "16"}, nil)
+	concurrentMatches.SetSelected("1")
 	var gameSpeedMode ikemen.GameSpeedMode
 	gameSpeedModeDetected := false
 	gameSpeedValues := map[string]int{}
@@ -525,6 +527,7 @@ func NewMainWindow(application fyne.App) fyne.Window {
 				AILevel: ai, RoundsToWin: rounds, Stage: stagePaths[stage.Selected],
 				GameSpeed: gameSpeedValues[gameSpeed.Selected], GameSpeedMode: gameSpeedMode,
 				RetryOnCrash: retryCrashes.Checked,
+				ConcurrentMatches: parseConcurrentMatches(concurrentMatches.Selected),
 			}
 			initialState, stateErr := tournament.MarshalBracketState(bracket, config)
 			if stateErr != nil { _ = database.Close(); dialog.ShowError(stateErr, window); return }
@@ -766,6 +769,7 @@ func NewMainWindow(application fyne.App) fyne.Window {
 			GameSpeed: gameSpeedValues[gameSpeed.Selected],
 			GameSpeedMode: gameSpeedMode,
 			RetryOnCrash: retryCrashes.Checked,
+			ConcurrentMatches: parseConcurrentMatches(concurrentMatches.Selected),
 		}
 		replay := replayPreviouslyCompleted.Checked
 		releaseInstallation, lockErr := tournament.AcquireInstallationRun(installationDir)
@@ -921,9 +925,11 @@ func NewMainWindow(application fyne.App) fyne.Window {
 			container.NewVBox(widget.NewLabel("Rounds to win"), roundsToWin),
 			container.NewVBox(widget.NewLabel("Stage"), stage),
 			container.NewVBox(widget.NewLabel("Game speed"), gameSpeed),
+			container.NewVBox(widget.NewLabel("Parallel matches"), concurrentMatches),
 		),
 		gameSpeedInfo,
 		widget.NewLabel("Only normal and faster speeds are available. Options depend on the detected Ikemen GO version."),
+		widget.NewLabel("Each parallel match starts a separate Ikemen GO process. Higher values use more CPU, memory and GPU resources."),
 		),
 	)
 
@@ -958,6 +964,14 @@ func NewMainWindow(application fyne.App) fyne.Window {
 	return window
 }
 
+
+
+func parseConcurrentMatches(value string) int {
+	count, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || count < 1 { return 1 }
+	if count > 64 { return 64 }
+	return count
+}
 
  // exportGlobalRanking regenerates all reports from every current saved matchup.
  // It is called after each completed fight and once again when a run finishes.
