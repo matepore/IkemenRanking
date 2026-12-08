@@ -785,19 +785,24 @@ func NewMainWindow(application fyne.App) fyne.Window {
 				lastProgress = progress
 				// The fight has already been persisted when this callback runs.
 				// Persist lifecycle metadata so an interrupted process retains accurate progress.
-				if state, stateErr := json.Marshal(map[string]any{
-					"total_matchups": totalFightCount,
-					"completed_matchups": progress.Completed,
-					"played_matchups": progress.Played,
-					"skipped_matchups": progress.Skipped,
-				}); stateErr != nil {
-					progressExportErr = errors.Join(progressExportErr, stateErr)
-				} else if current, loadErr := database.GetTournament(context.Background(), savedTournament.ID); loadErr != nil {
-					progressExportErr = errors.Join(progressExportErr, loadErr)
-				} else {
-					current.State = state
-					if updateErr := database.UpdateTournament(context.Background(), current); updateErr != nil {
-						progressExportErr = errors.Join(progressExportErr, updateErr)
+				// Fight results are persisted individually by the runner. The
+				// aggregate lifecycle snapshot is updated in batches to avoid a
+				// second SQLite write for every matchup in a million-fight event.
+				if progress.Completed%50 == 0 || progress.Completed == progress.Total {
+					if state, stateErr := json.Marshal(map[string]any{
+						"total_matchups": totalFightCount,
+						"completed_matchups": progress.Completed,
+						"played_matchups": progress.Played,
+						"skipped_matchups": progress.Skipped,
+					}); stateErr != nil {
+						progressExportErr = errors.Join(progressExportErr, stateErr)
+					} else if current, loadErr := database.GetTournament(context.Background(), savedTournament.ID); loadErr != nil {
+						progressExportErr = errors.Join(progressExportErr, loadErr)
+					} else {
+						current.State = state
+						if updateErr := database.UpdateTournament(context.Background(), current); updateErr != nil {
+							progressExportErr = errors.Join(progressExportErr, updateErr)
+						}
 					}
 				}
 				// Reports are generated once at completion. Rebuilding a report
