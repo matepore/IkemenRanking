@@ -2,7 +2,10 @@ package tournament
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"sort"
+	"sync"
 	"strings"
 
 	"github.com/matepore/IkemenRanking/internal/ikemen"
@@ -19,6 +22,7 @@ type Config struct {
 	GameSpeed       int
 	GameSpeedMode   ikemen.GameSpeedMode
 	RetryOnCrash    bool
+	ConcurrentMatches int
 }
 
 type MatchRecord struct {
@@ -122,6 +126,10 @@ func run(
 		}
 	}
 
+	if config.ConcurrentMatches > 1 {
+		return runConcurrentBatches(ctx, config, store, replay, runMatch, onProgress, pause, onPaused, matches, saved)
+	}
+
 	processed, played, skipped := 0, 0, 0
 	for index, match := range matches {
 		if pause != nil {
@@ -179,6 +187,124 @@ func run(
 		if onProgress != nil {
 			onProgress(Progress{Completed: processed, Total: len(matches), Played: played, Skipped: skipped, Match: match})
 		}
+	}
+	return collectRecords(matches, saved), nil
+}
+
+type concurrentMatchResult struct {
+	index int
+	match Match
+	result ikemen.MatchResult
+	err error
+}
+
+// runConcurrentBatches executes a bounded batch of independent fights in
+// parallel, then persists and reports their results serially. This keeps the
+// SQLite store and UI progress callback single-threaded while game processes
+// run concurrently.
+func runConcurrentBatches(
+	ctx context.Context,
+	config Config,
+	store FightStore,
+	replay bool,
+	runMatch MatchRunner,
+	onProgress func(Progress),
+	pause *PauseController,
+	onPaused func(),
+	matches []Match,
+	saved map[string]MatchRecord,
+) ([]MatchRecord, error) {
+	workers := config.ConcurrentMatches
+	if workers < 2 { workers = 2 }
+	if workers > 64 { workers = 64 }
+
+	processed, played, skipped := 0, 0, 0
+	pending := make([]concurrentMatchResult, 0, len(matches))
+	for index, match := range matches {
+		key, _ := matchupKey(match.Player1, match.Player2)
+		if existing, exists := saved[key]; exists && !replay {
+			saved[key] = orientRecord(existing, match, index+1)
+			processed++
+			skipped++
+			if onProgress != nil {
+				onProgress(Progress{Completed: processed, Total: len(matches), Played: played, Skipped: skipped, Match: match})
+			}
+			continue
+		}
+		pending = append(pending, concurrentMatchResult{index: index, match: match})
+	}
+
+	for start := 0; start < len(pending); start += workers {
+		if pause != nil {
+			if err := pause.Wait(ctx, onPaused); err != nil {
+				return collectRecords(matches, saved), err
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return collectRecords(matches, saved), err
+		}
+		end := start + workers
+		if end > len(pending) { end = len(pending) }
+		batch := pending[start:end]
+		results := make(chan concurrentMatchResult, len(batch))
+		var wg sync.WaitGroup
+		for _, job := range batch {
+			job := job
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				matchConfig := ikemen.MatchConfig{
+					InstallationDir: config.InstallationDir,
+					ExecutablePath: config.ExecutablePath,
+					Player1: job.match.Player1, Player2: job.match.Player2,
+					AILevel: config.AILevel, RoundsToWin: config.RoundsToWin,
+					Stage: config.Stage, GameSpeed: config.GameSpeed,
+					GameSpeedMode: config.GameSpeedMode, RetryOnCrash: config.RetryOnCrash,
+				}
+				result, err := runMatch(ctx, matchConfig)
+				job.result, job.err = result, err
+				results <- job
+			}()
+		}
+		wg.Wait()
+		close(results)
+		completed := make([]concurrentMatchResult, 0, len(batch))
+		for result := range results { completed = append(completed, result) }
+		sort.Slice(completed, func(i, j int) bool { return completed[i].index < completed[j].index })
+
+		var batchErr error
+		for _, result := range completed {
+			if result.err != nil {
+				batchErr = errors.Join(batchErr, fmt.Errorf("fight %d of %d (%s vs %s) failed: %w",
+					result.index+1, len(matches), result.match.Player1, result.match.Player2, result.err))
+				continue
+			}
+			record := MatchRecord{Index: result.index+1, Match: result.match, Result: result.result}
+			if store != nil {
+				var persistErr error
+				persistCtx := ctx
+				if ctx.Err() != nil { persistCtx = context.Background() }
+				if scoped, ok := store.(TournamentFightStore); ok && strings.TrimSpace(config.TournamentID) != "" {
+					persistErr = scoped.UpsertFightForTournament(persistCtx, config.TournamentID, record)
+				} else {
+					persistErr = store.UpsertFight(persistCtx, record)
+				}
+				if persistErr != nil {
+					batchErr = errors.Join(batchErr, fmt.Errorf("could not persist fight %d of %d (%s vs %s): %w",
+						result.index+1, len(matches), result.match.Player1, result.match.Player2, persistErr))
+					continue
+				}
+			}
+			key, _ := matchupKey(result.match.Player1, result.match.Player2)
+			saved[key] = record
+			processed++
+			played++
+			if onProgress != nil {
+				onProgress(Progress{Completed: processed, Total: len(matches), Played: played, Skipped: skipped, Match: result.match})
+			}
+		}
+		if batchErr != nil { return collectRecords(matches, saved), batchErr }
+		if err := ctx.Err(); err != nil { return collectRecords(matches, saved), err }
 	}
 	return collectRecords(matches, saved), nil
 }
