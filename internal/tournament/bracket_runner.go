@@ -19,7 +19,10 @@ func RunBracket(ctx context.Context, bracket *Bracket, config Config, runMatch M
 		for mi := range bracket.Rounds[ri].Matches {
 			match := bracket.Rounds[ri].Matches[mi]
 			if match.Completed { continue }
-			if match.Player1 == "" || match.Player2 == "" { continue }
+			if match.Player1 == "" && match.Player2 == "" { continue }
+			if match.Player1 == "" || match.Player2 == "" {
+				return fmt.Errorf("bracket round %d match %d has only one participant but is not marked as a bye", ri+1, mi+1)
+			}
 			if err := ctx.Err(); err != nil { return err }
 			result, err := runMatch(ctx, ikemen.MatchConfig{
 				InstallationDir: config.InstallationDir, ExecutablePath: config.ExecutablePath,
