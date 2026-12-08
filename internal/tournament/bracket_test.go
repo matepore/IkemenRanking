@@ -2,6 +2,9 @@ package tournament
 
 import (
 	"math/rand"
+	"context"
+
+	"github.com/matepore/IkemenRanking/internal/ikemen"
 	"testing"
 )
 
@@ -61,4 +64,21 @@ func TestGenerateBracketRejectsInvalidParticipants(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRunBracketExecutesOnlyUnresolvedMatchesAndAdvances(t *testing.T) {
+	bracket, err := GenerateBracketWithRand([]string{"A","B","C","D"},rand.New(rand.NewSource(3)))
+	if err!=nil { t.Fatal(err) }
+	first:=bracket.Rounds[0].Matches[0]
+	if err:=bracket.ResolveMatch(0,0,first.Player1);err!=nil {t.Fatal(err)}
+	calls:=0
+	config:=Config{AILevel:8,RoundsToWin:2,Stage:"Random",GameSpeed:4,GameSpeedMode:ikemen.GameSpeedModeSteps}
+	err=RunBracket(context.Background(),&bracket,config,func(_ context.Context,match ikemen.MatchConfig)(ikemen.MatchResult,error){
+		calls++
+		return ikemen.MatchResult{Winner:match.Player1,Player1Wins:2},nil
+	},nil)
+	if err!=nil {t.Fatal(err)}
+	if calls!=2 {t.Fatalf("executed %d matches, want 2 remaining first-round matches",calls)}
+	for _,match:=range bracket.Rounds[0].Matches {if !match.Completed {t.Fatalf("first-round match not completed: %#v",match)}}
+	if bracket.Rounds[1].Matches[0].Player1=="" || bracket.Rounds[1].Matches[0].Player2=="" {t.Fatalf("semifinal participants not advanced: %#v",bracket.Rounds[1].Matches[0])}
 }
