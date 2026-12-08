@@ -219,33 +219,7 @@ func runConcurrentBatches(
 	if workers > 64 { workers = 64 }
 
 	processed, played, skipped := 0, 0, 0
-	pending := make([]concurrentMatchResult, 0, len(matches))
-	for index, match := range matches {
-		key, _ := matchupKey(match.Player1, match.Player2)
-		if existing, exists := saved[key]; exists && !replay {
-			saved[key] = orientRecord(existing, match, index+1)
-			processed++
-			skipped++
-			if onProgress != nil {
-				onProgress(Progress{Completed: processed, Total: len(matches), Played: played, Skipped: skipped, Match: match})
-			}
-			continue
-		}
-		pending = append(pending, concurrentMatchResult{index: index, match: match})
-	}
-
-	for start := 0; start < len(pending); start += workers {
-		if pause != nil {
-			if err := pause.Wait(ctx, onPaused); err != nil {
-				return collectRecords(matches, saved), err
-			}
-		}
-		if err := ctx.Err(); err != nil {
-			return collectRecords(matches, saved), err
-		}
-		end := start + workers
-		if end > len(pending) { end = len(pending) }
-		batch := pending[start:end]
+	executeBatch := func(batch []concurrentMatchResult) error {
 		results := make(chan concurrentMatchResult, len(batch))
 		var wg sync.WaitGroup
 		for _, job := range batch {
@@ -303,8 +277,35 @@ func runConcurrentBatches(
 				onProgress(Progress{Completed: processed, Total: len(matches), Played: played, Skipped: skipped, Match: result.match})
 			}
 		}
-		if batchErr != nil { return collectRecords(matches, saved), batchErr }
+		return batchErr
+	}
+
+	batch := make([]concurrentMatchResult, 0, workers)
+	for index, match := range matches {
 		if err := ctx.Err(); err != nil { return collectRecords(matches, saved), err }
+		key, _ := matchupKey(match.Player1, match.Player2)
+		if existing, exists := saved[key]; exists && !replay {
+			saved[key] = orientRecord(existing, match, index+1)
+			processed++
+			skipped++
+			if onProgress != nil {
+				onProgress(Progress{Completed: processed, Total: len(matches), Played: played, Skipped: skipped, Match: match})
+			}
+			continue
+		}
+		batch = append(batch, concurrentMatchResult{index: index, match: match})
+		if len(batch) < workers { continue }
+		if pause != nil {
+			if err := pause.Wait(ctx, onPaused); err != nil { return collectRecords(matches, saved), err }
+		}
+		if err := executeBatch(batch); err != nil { return collectRecords(matches, saved), err }
+		batch = batch[:0]
+	}
+	if len(batch) > 0 {
+		if pause != nil {
+			if err := pause.Wait(ctx, onPaused); err != nil { return collectRecords(matches, saved), err }
+		}
+		if err := executeBatch(batch); err != nil { return collectRecords(matches, saved), err }
 	}
 	return collectRecords(matches, saved), nil
 }
