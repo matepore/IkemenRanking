@@ -52,6 +52,9 @@ type matchLogError struct {
 }
 
 func (e *matchLogError) Error() string {
+	if e.cause != nil {
+		return fmt.Sprintf("%s: %v (match log preserved at %s)", e.details, e.cause, e.logPath)
+	}
 	return fmt.Sprintf("%s (match log preserved at %s)", e.details, e.logPath)
 }
 
@@ -66,8 +69,9 @@ func (e *processExitError) Error() string {
 }
 
 // RunMatch launches one fight and parses its log before returning. When
-// RetryOnCrash is enabled, only an unsuccessful process exit is retried;
-// invalid configuration, cancellation, and match-log parsing errors are not.
+// RetryOnCrash is enabled, unsuccessful process exits and unreadable or
+// malformed match logs are retried. Invalid configuration and cancellation
+// are not retried.
 func RunMatch(ctx context.Context, config MatchConfig) (MatchResult, error) {
 	if strings.TrimSpace(config.ExecutablePath) == "" {
 		return MatchResult{}, fmt.Errorf("Ikemen GO executable path is required")
