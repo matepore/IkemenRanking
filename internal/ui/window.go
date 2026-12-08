@@ -290,6 +290,72 @@ func NewMainWindow(application fyne.App) fyne.Window {
 		"Current selection overview",
 		tournamentControls,
 	)
+	var savedTournamentByLabel = make(map[string]storage.Tournament)
+	var savedTournamentDirectoryByLabel = make(map[string]string)
+	savedTournamentSelect := widget.NewSelect(nil, nil)
+	savedTournamentSelect.PlaceHolder = "Select a saved tournament"
+	savedTournamentStatus := widget.NewLabel("Select an Ikemen GO installation to inspect saved tournaments.")
+	refreshSavedTournaments := func() {
+		savedTournamentByLabel = make(map[string]storage.Tournament)
+		savedTournamentDirectoryByLabel = make(map[string]string)
+		savedTournamentSelect.Options = nil
+		savedTournamentSelect.ClearSelected()
+		if installationDir == "" {
+			savedTournamentStatus.SetText("Select an Ikemen GO installation to inspect saved tournaments.")
+			return
+		}
+		baseDir, err := storage.EnsureInstallationResultsDir(installationDir)
+		if err != nil { savedTournamentStatus.SetText(err.Error()); return }
+		found := 0
+		for _, format := range []string{storage.TournamentRoundRobin, storage.TournamentBrackets} {
+			dir := filepath.Join(baseDir, format)
+			if _, err := os.Stat(dir); err != nil { continue }
+			database, err := storage.OpenResultsDatabase(dir)
+			if err != nil { savedTournamentStatus.SetText(err.Error()); return }
+			items, listErr := database.ListTournaments(context.Background(), format)
+			closeErr := database.Close()
+			if listErr != nil { savedTournamentStatus.SetText(listErr.Error()); return }
+			if closeErr != nil { savedTournamentStatus.SetText(closeErr.Error()); return }
+			for _, item := range items {
+				label := fmt.Sprintf("%s — %s — %s", item.Name, item.Status, item.UpdatedAt.Format("2006-01-02 15:04"))
+				for suffix := 2; ; suffix++ {
+					if _, exists := savedTournamentByLabel[label]; !exists { break }
+					label = fmt.Sprintf("%s (%d)", item.Name, suffix)
+				}
+				savedTournamentByLabel[label] = item
+				savedTournamentDirectoryByLabel[label] = dir
+				savedTournamentSelect.Options = append(savedTournamentSelect.Options, label)
+				found++
+			}
+		}
+		if found == 0 { savedTournamentStatus.SetText("No saved tournaments found in this installation.") } else {
+			savedTournamentStatus.SetText(fmt.Sprintf("%d saved tournament(s) found.", found))
+		}
+		savedTournamentSelect.Refresh()
+	}
+	refreshSavedTournamentsButton := widget.NewButton("Refresh saved tournaments", refreshSavedTournaments)
+	deleteSavedTournamentButton := widget.NewButton("Delete selected tournament", func() {
+		label := savedTournamentSelect.Selected
+		item, exists := savedTournamentByLabel[label]
+		if !exists { dialog.ShowInformation("Select a tournament", "Choose a saved tournament to delete.", window); return }
+		dialog.ShowConfirm("Delete saved tournament?",
+			fmt.Sprintf("Permanently delete %q and all of its saved match results?", item.Name),
+			func(confirmed bool) {
+				if !confirmed { return }
+				database, err := storage.OpenResultsDatabase(savedTournamentDirectoryByLabel[label])
+				if err != nil { dialog.ShowError(err, window); return }
+				err = database.DeleteTournament(context.Background(), item.ID)
+				closeErr := database.Close()
+				if err != nil { dialog.ShowError(err, window); return }
+				if closeErr != nil { dialog.ShowError(closeErr, window); return }
+				refreshSavedTournaments()
+			}, window)
+	})
+	savedTournamentsPanel := newSectionCard(
+		"Saved tournaments",
+		"Review or delete tournament data stored in the selected Ikemen GO installation",
+		container.NewVBox(savedTournamentSelect, savedTournamentStatus, container.NewHBox(refreshSavedTournamentsButton, deleteSavedTournamentButton)),
+	)
 	tournamentRunButton := widget.NewButton("Run tournament", nil)
 	cancelTournamentButton := widget.NewButton("Cancel tournament", func() {
 		if tournamentCancel != nil {
@@ -626,6 +692,7 @@ func NewMainWindow(application fyne.App) fyne.Window {
 		characterListArea,
 		matchPanel,
 		tournamentSettingsPanel,
+		savedTournamentsPanel,
 		tournamentPanel,
 	)
 	window.SetContent(container.NewVScroll(pageContent))
