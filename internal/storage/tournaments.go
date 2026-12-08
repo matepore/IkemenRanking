@@ -264,3 +264,48 @@ func (database *Database) DeleteTournament(ctx context.Context, id string) error
 	if err := tx.Commit(); err != nil { return fmt.Errorf("could not commit result copy: %w", err) }
 	return nil
 }
+
+ // ContinueRoundRobin extends a completed round-robin tournament with new participants.
+ // Existing matchup records remain untouched; the persistent runner will execute only
+ // the newly introduced pairings.
+ func (database *Database) ContinueRoundRobin(ctx context.Context, id string, participants []string) (Tournament, error) {
+	if strings.TrimSpace(id) == "" { return Tournament{}, fmt.Errorf("tournament ID is required") }
+	if len(participants) < 2 { return Tournament{}, fmt.Errorf("at least two participants are required") }
+	tx, err := database.db.BeginTx(ctx, nil)
+	if err != nil { return Tournament{}, fmt.Errorf("could not start tournament continuation: %w", err) }
+	defer tx.Rollback()
+	var item Tournament
+	var participantsJSON, stateJSON, createdAt, updatedAt string
+	if err := tx.QueryRowContext(ctx,
+		"SELECT id, format, name, status, participants_json, state_json, created_at, updated_at FROM tournaments WHERE id = ?", id,
+	).Scan(&item.ID, &item.Format, &item.Name, &item.Status, &participantsJSON, &stateJSON, &createdAt, &updatedAt); err != nil {
+		return Tournament{}, fmt.Errorf("could not load tournament for continuation: %w", err)
+	}
+	if item.Format != TournamentRoundRobin { return Tournament{}, fmt.Errorf("only round-robin tournaments can be continued this way") }
+	if item.Status != TournamentCompleted { return Tournament{}, fmt.Errorf("only completed tournaments can be continued") }
+	if err := json.Unmarshal([]byte(participantsJSON), &item.Participants); err != nil { return Tournament{}, fmt.Errorf("could not decode saved participants: %w", err) }
+	seen := make(map[string]struct{}, len(item.Participants)+len(participants))
+	for _, name := range item.Participants { seen[strings.ToLower(strings.TrimSpace(name))] = struct{}{} }
+	for _, participant := range participants {
+		name := strings.TrimSpace(participant)
+		if name == "" { return Tournament{}, fmt.Errorf("participant names cannot be empty") }
+		key := strings.ToLower(name)
+		if _, exists := seen[key]; exists { continue }
+		seen[key] = struct{}{}
+		item.Participants = append(item.Participants, name)
+	}
+	if len(item.Participants) == len(seen) && len(seen) == 0 { return Tournament{}, fmt.Errorf("no participants available") }
+	if len(item.Participants) < 2 { return Tournament{}, fmt.Errorf("at least two participants are required") }
+	item.Status = TournamentInProgress
+	item.State = json.RawMessage("{}")
+	item.UpdatedAt = time.Now().UTC()
+	updatedParticipants, err := json.Marshal(item.Participants)
+	if err != nil { return Tournament{}, fmt.Errorf("could not encode participants: %w", err) }
+	_, err = tx.ExecContext(ctx, "UPDATE tournaments SET status = ?, participants_json = ?, state_json = ?, updated_at = ? WHERE id = ?",
+		item.Status, string(updatedParticipants), string(item.State), item.UpdatedAt.Format(time.RFC3339Nano), item.ID)
+	if err != nil { return Tournament{}, fmt.Errorf("could not update continued tournament: %w", err) }
+	if err := tx.Commit(); err != nil { return Tournament{}, fmt.Errorf("could not commit tournament continuation: %w", err) }
+	item.CreatedAt, err = time.Parse(time.RFC3339Nano, createdAt)
+	if err != nil { return Tournament{}, fmt.Errorf("could not parse tournament creation time: %w", err) }
+	return item, nil
+}
