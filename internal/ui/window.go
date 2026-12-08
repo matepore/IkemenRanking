@@ -233,6 +233,11 @@ func NewMainWindow(application fyne.App) fyne.Window {
 			clearInvalidInstallation("⚠ Invalid folder path. The folder does not exist or is not accessible.")
 			return
 		}
+		if tournamentRunning {
+			installationPathStatus.SetText("Finish or cancel the current tournament before changing installations.")
+			installationPathEntry.SetText(installationDir)
+			return
+		}
 		if installationDir != "" && filepath.Clean(path) == filepath.Clean(installationDir) {
 			installationPathStatus.SetText("✓ Valid Ikemen GO folder.")
 			return
@@ -244,6 +249,10 @@ func NewMainWindow(application fyne.App) fyne.Window {
 	}
 
 	validateExecutablePath := func() {
+		if tournamentRunning {
+			executablePathEntry.SetText(executablePath)
+			return
+		}
 		path := strings.TrimSpace(executablePathEntry.Text)
 		info, err := os.Stat(path)
 		if path == "" || err != nil || !info.Mode().IsRegular() || !strings.EqualFold(filepath.Ext(path), ".exe") {
@@ -370,10 +379,12 @@ func NewMainWindow(application fyne.App) fyne.Window {
 		label := savedTournamentSelect.Selected
 		item, exists := savedTournamentByLabel[label]
 		if !exists { dialog.ShowInformation("Select a tournament", "Choose a saved tournament to delete.", window); return }
+		if tournamentRunning { dialog.ShowInformation("Tournament running", "Wait until the current tournament finishes or is cancelled before deleting saved data.", window); return }
 		dialog.ShowConfirm("Delete saved tournament?",
 			fmt.Sprintf("Permanently delete %q and all of its saved match results?", item.Name),
 			func(confirmed bool) {
 				if !confirmed { return }
+				if tournamentRunning { return }
 				database, err := storage.OpenResultsDatabase(savedTournamentDirectoryByLabel[label])
 				if err != nil { dialog.ShowError(err, window); return }
 				err = database.DeleteTournament(context.Background(), item.ID)
@@ -386,6 +397,7 @@ func NewMainWindow(application fyne.App) fyne.Window {
 	deleteSavedTournamentButton.Disable()
 	resumeSavedTournamentButton = widget.NewButton("Resume selected bracket", func() {
 		item, exists := savedTournamentByLabel[savedTournamentSelect.Selected]
+		if tournamentRunning { return }
 		if !exists || item.Format != storage.TournamentBrackets || item.Status != storage.TournamentInProgress {
 			dialog.ShowInformation("No resumable bracket", "Select an unfinished single-elimination bracket.", window)
 			return
