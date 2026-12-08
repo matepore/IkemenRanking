@@ -303,16 +303,24 @@ func NewMainWindow(application fyne.App) fyne.Window {
 		"Current selection overview",
 		tournamentControls,
 	)
+	var startBracketTournament func([]string, int, int, string)
+	var resumeSavedTournamentButton *widget.Button
 	var savedTournamentByLabel = make(map[string]storage.Tournament)
 	var savedTournamentDirectoryByLabel = make(map[string]string)
 	var deleteSavedTournamentButton *widget.Button
 	savedTournamentSelect := widget.NewSelect(nil, nil)
 	savedTournamentSelect.PlaceHolder = "Select a saved tournament"
 	savedTournamentSelect.OnChanged = func(value string) {
-		if _, exists := savedTournamentByLabel[value]; exists {
+		if item, exists := savedTournamentByLabel[value]; exists {
 			deleteSavedTournamentButton.Enable()
+			if item.Format == storage.TournamentBrackets && item.Status == storage.TournamentInProgress {
+				resumeSavedTournamentButton.Enable()
+			} else {
+				resumeSavedTournamentButton.Disable()
+			}
 		} else {
 			deleteSavedTournamentButton.Disable()
+			resumeSavedTournamentButton.Disable()
 		}
 	}
 	savedTournamentStatus := widget.NewLabel("Select an Ikemen GO installation to inspect saved tournaments.")
@@ -376,10 +384,20 @@ func NewMainWindow(application fyne.App) fyne.Window {
 			}, window)
 	})
 	deleteSavedTournamentButton.Disable()
+	resumeSavedTournamentButton = widget.NewButton("Resume selected bracket", func() {
+		item, exists := savedTournamentByLabel[savedTournamentSelect.Selected]
+		if !exists || item.Format != storage.TournamentBrackets || item.Status != storage.TournamentInProgress {
+			dialog.ShowInformation("No resumable bracket", "Select an unfinished single-elimination bracket.", window)
+			return
+		}
+		if tournamentRunning { return }
+		startBracketTournament(item.Participants, 0, 0, item.ID)
+	})
+	resumeSavedTournamentButton.Disable()
 	savedTournamentsPanel := newSectionCard(
 		"Saved tournaments",
-		"Review or delete tournament data stored in the selected Ikemen GO installation",
-		container.NewVBox(savedTournamentSelect, savedTournamentStatus, container.NewHBox(refreshSavedTournamentsButton, deleteSavedTournamentButton)),
+		"Review, resume or delete tournament data stored in the selected Ikemen GO installation",
+		container.NewVBox(savedTournamentSelect, savedTournamentStatus, container.NewHBox(refreshSavedTournamentsButton, resumeSavedTournamentButton, deleteSavedTournamentButton)),
 	)
 	tournamentRunButton := widget.NewButton("Run tournament", nil)
 	cancelTournamentButton := widget.NewButton("Cancel tournament", func() {
@@ -413,8 +431,7 @@ func NewMainWindow(application fyne.App) fyne.Window {
 	resumeTournamentButton.Disable()
 
 
-	var startBracketTournament func([]string, int, int)
-	startBracketTournament = func(participants []string, ai, rounds int) {
+	startBracketTournament = func(participants []string, ai, rounds int, resumeID string) {
 		bracket, err := tournament.GenerateBracket(participants)
 		if err != nil { dialog.ShowError(err, window); return }
 		installationResultsDir, err := storage.EnsureInstallationResultsDir(installationDir)
@@ -444,7 +461,7 @@ func NewMainWindow(application fyne.App) fyne.Window {
 					}
 				}
 				_ = db.Close()
-				startBracketTournament(participants, ai, rounds)
+				startBracketTournament(participants, ai, rounds, "")
 			}, window)
 			return
 		}
@@ -581,7 +598,7 @@ func NewMainWindow(application fyne.App) fyne.Window {
 			return
 		}
 		if tournamentFormat.Selected == "Single elimination (brackets)" {
-			startBracketTournament(participants, ai, rounds)
+			startBracketTournament(participants, ai, rounds, "")
 			return
 		}
 		plannedMatches, err := tournament.GenerateMatches(participants)
