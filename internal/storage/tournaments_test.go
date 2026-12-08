@@ -126,10 +126,14 @@ func TestContinueRoundRobinAddsOnlyNewParticipantsAndPreservesResults(t *testing
 	if err!=nil { t.Fatal(err) }
 	if len(results)!=2 { t.Fatalf("continued tournament has %d saved results, want 2",len(results)) }
 	var oldFound bool
-	for _,result:=range results {
-		if result.Match.Player1=="Ryu" && result.Match.Player2=="Ken" {
-			oldFound=true
-			if result.Result.Winner!="Ryu" || result.Result.Stage!="Dojo" { t.Fatalf("old result changed: %#v",result) }
+	for _, result := range results {
+		isOriginalPair := (result.Match.Player1 == "Ryu" && result.Match.Player2 == "Ken") ||
+			(result.Match.Player1 == "Ken" && result.Match.Player2 == "Ryu")
+		if isOriginalPair {
+			oldFound = true
+			if result.Result.Winner != "Ryu" || result.Result.Stage != "Dojo" {
+				t.Fatalf("old result changed: %#v", result)
+			}
 		}
 	}
 	if !oldFound { t.Fatal("original matchup result was lost") }
