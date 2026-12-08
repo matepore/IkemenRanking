@@ -531,15 +531,23 @@ func NewMainWindow(application fyne.App) fyne.Window {
 		pauseTournamentButton.Hide()
 		resumeTournamentButton.Hide()
 		resumeTournamentButton.Disable()
-		tournamentProgress.SetValue(0)
 		totalMatches := 0
-		for _, round := range bracket.Rounds { for _, match := range round.Matches { if !match.IsBye { totalMatches++ } } }
-		tournamentProgressLabel.SetText(fmt.Sprintf("Bracket progress: 0/%d matches completed.", totalMatches))
+		completedMatches := 0
+		for _, round := range bracket.Rounds {
+			for _, match := range round.Matches {
+				if !match.IsBye {
+					totalMatches++
+					if match.Completed { completedMatches++ }
+				}
+			}
+		}
+		tournamentProgress.SetValue(0)
+		tournamentProgressLabel.SetText(fmt.Sprintf("Bracket progress: %d/%d matches completed.", completedMatches, totalMatches))
 		rankingSummary.SetText("Single-elimination bracket is running.")
 		status.SetText("Bracket tournament started.")
 		go func() {
 			defer database.Close()
-			played := 0
+			played := completedMatches
 			var lastResult ikemen.MatchResult
 			var persistErr error
 			runErr := tournament.RunBracket(ctx, &bracket, config, func(matchCtx context.Context, matchConfig ikemen.MatchConfig) (ikemen.MatchResult, error) {
