@@ -68,6 +68,8 @@ func NewMainWindow(application fyne.App) fyne.Window {
 	gameSpeedValues := map[string]int{}
 	gameSpeed := widget.NewSelect(nil, nil)
 	gameSpeed.Disable()
+	tournamentFormat := widget.NewSelect([]string{"Round-robin", "Single elimination (brackets)"}, nil)
+	tournamentFormat.SetSelected("Round-robin")
 	gameSpeedInfo := widget.NewLabel("Game speed system: select an Ikemen GO installation to detect compatibility.")
 	updateGameSpeedOptions := func(mode ikemen.GameSpeedMode) error {
 		options, values, defaultValue, err := ikemen.GameSpeedOptions(mode)
@@ -85,8 +87,12 @@ func NewMainWindow(application fyne.App) fyne.Window {
 	updateTournamentSummary := func() {
 		participantCount := len(selected)
 		matchupCount := participantCount * (participantCount - 1) / 2
+		if tournamentFormat.Selected == "Single elimination (brackets)" && participantCount > 1 {
+			matchupCount = participantCount - 1
+		}
 		totalFights.SetText(fmt.Sprintf("Total fights: %d", matchupCount))
 	}
+	tournamentFormat.OnChanged = func(string) { updateTournamentSummary() }
 
 	updateSelectedCount := func() {
 		selectedCount.SetText(fmt.Sprintf("Selected characters: %d", len(selected)))
@@ -268,7 +274,10 @@ func NewMainWindow(application fyne.App) fyne.Window {
 	})
 
 	selectionControls := container.NewHBox(selectAll, deselectAll, selectedCount)
-	tournamentControls := container.NewVBox(totalFights, replayPreviouslyCompleted, retryCrashes)
+	tournamentControls := container.NewVBox(
+		container.NewHBox(widget.NewLabel("Format"), tournamentFormat),
+		totalFights, replayPreviouslyCompleted, retryCrashes,
+	)
 
 	header := newSectionCard(
 		"IkemenRanking",
@@ -403,6 +412,135 @@ func NewMainWindow(application fyne.App) fyne.Window {
 	resumeTournamentButton.Hide()
 	resumeTournamentButton.Disable()
 
+
+	var startBracketTournament func([]string, int, int)
+	startBracketTournament = func(participants []string, ai, rounds int) {
+		bracket, err := tournament.GenerateBracket(participants)
+		if err != nil { dialog.ShowError(err, window); return }
+		installationResultsDir, err := storage.EnsureInstallationResultsDir(installationDir)
+		if err != nil { dialog.ShowError(err, window); return }
+		outputDirectory, err := storage.EnsureTournamentFormatDir(installationResultsDir, storage.TournamentBrackets)
+		if err != nil { dialog.ShowError(err, window); return }
+		database, err := storage.OpenResultsDatabase(outputDirectory)
+		if err != nil { dialog.ShowError(err, window); return }
+		existing, err := database.ListTournaments(context.Background(), storage.TournamentBrackets)
+		if err != nil { _ = database.Close(); dialog.ShowError(err, window); return }
+		for _, item := range existing {
+			if item.Status == storage.TournamentInProgress {
+				_ = database.Close()
+				dialog.ShowInformation("Bracket already in progress", "An unfinished bracket is already saved. Delete it from Saved tournaments before starting another bracket.", window)
+				return
+			}
+		}
+		if len(existing) > 0 {
+			_ = database.Close()
+			dialog.ShowConfirm("Replace saved bracket?", "Starting a new bracket will replace the completed bracket and its saved results.", func(confirmed bool) {
+				if !confirmed { return }
+				db, openErr := storage.OpenResultsDatabase(outputDirectory)
+				if openErr != nil { dialog.ShowError(openErr, window); return }
+				for _, item := range existing {
+					if deleteErr := db.DeleteTournament(context.Background(), item.ID); deleteErr != nil {
+						_ = db.Close(); dialog.ShowError(deleteErr, window); return
+					}
+				}
+				_ = db.Close()
+				startBracketTournament(participants, ai, rounds)
+			}, window)
+			return
+		}
+		state, err := json.Marshal(bracket)
+		if err != nil { _ = database.Close(); dialog.ShowError(err, window); return }
+		savedTournament, err := database.CreateTournament(context.Background(), storage.Tournament{
+			Format: storage.TournamentBrackets,
+			Name: fmt.Sprintf("Single elimination %s", time.Now().Format("2006-01-02 15:04")),
+			Status: storage.TournamentInProgress, Participants: participants, State: state,
+		})
+		if err != nil { _ = database.Close(); dialog.ShowError(err, window); return }
+		config := tournament.Config{
+			InstallationDir: installationDir, TournamentID: savedTournament.ID,
+			ExecutablePath: executablePath, Participants: participants,
+			AILevel: ai, RoundsToWin: rounds, Stage: stagePaths[stage.Selected],
+			GameSpeed: gameSpeedValues[gameSpeed.Selected], GameSpeedMode: gameSpeedMode,
+			RetryOnCrash: retryCrashes.Checked,
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		tournamentCancel = cancel
+		tournamentPause = nil
+		tournamentRunning = true
+		tournamentRunButton.Disable()
+		cancelTournamentButton.Show()
+		pauseTournamentButton.Hide()
+		resumeTournamentButton.Hide()
+		resumeTournamentButton.Disable()
+		tournamentProgress.SetValue(0)
+		totalMatches := 0
+		for _, round := range bracket.Rounds { for _, match := range round.Matches { if !match.IsBye { totalMatches++ } } }
+		tournamentProgressLabel.SetText(fmt.Sprintf("Bracket progress: 0/%d matches completed.", totalMatches))
+		rankingSummary.SetText("Single-elimination bracket is running.")
+		status.SetText("Bracket tournament started.")
+		go func() {
+			defer database.Close()
+			played := 0
+			var lastResult ikemen.MatchResult
+			var persistErr error
+			runErr := tournament.RunBracket(ctx, &bracket, config, func(matchCtx context.Context, matchConfig ikemen.MatchConfig) (ikemen.MatchResult, error) {
+				result, matchErr := ikemen.RunMatch(matchCtx, matchConfig)
+				if matchErr == nil { lastResult = result }
+				return result, matchErr
+			}, func(roundIndex, matchIndex int, current tournament.Bracket) {
+				match := current.Rounds[roundIndex].Matches[matchIndex]
+				played++
+				record := tournament.MatchRecord{Index: played, Match: tournament.Match{Player1: match.Player1, Player2: match.Player2}, Result: lastResult}
+				if saveErr := database.UpsertFightForTournament(context.Background(), savedTournament.ID, record); saveErr != nil {
+					persistErr = errors.Join(persistErr, saveErr); cancel(); return
+				}
+				updatedState, marshalErr := json.Marshal(current)
+				if marshalErr != nil { persistErr = errors.Join(persistErr, marshalErr); cancel(); return }
+				item, loadErr := database.GetTournament(context.Background(), savedTournament.ID)
+				if loadErr == nil { item.State = updatedState; loadErr = database.UpdateTournament(context.Background(), item) }
+				if loadErr != nil { persistErr = errors.Join(persistErr, loadErr); cancel(); return }
+				if reportErr := storage.ExportBracketHTML(filepath.Join(outputDirectory, "ikemen-ranking-bracket-report.html"), storage.BracketReport{GeneratedAt: time.Now(), Bracket: current}); reportErr != nil {
+					persistErr = errors.Join(persistErr, reportErr); cancel(); return
+				}
+				fyne.Do(func() {
+					if totalMatches > 0 { tournamentProgress.SetValue(float64(played) / float64(totalMatches)) }
+					tournamentProgressLabel.SetText(fmt.Sprintf("Bracket progress: %d/%d matches completed.", played, totalMatches))
+					rankingSummary.SetText(fmt.Sprintf("Round: %s\nLast winner: %s", current.Rounds[roundIndex].Name, match.Winner))
+				})
+			})
+			if persistErr != nil { runErr = errors.Join(runErr, persistErr) }
+			finalState, stateErr := json.Marshal(bracket)
+			item, loadErr := database.GetTournament(context.Background(), savedTournament.ID)
+			if stateErr == nil && loadErr == nil {
+				item.State = finalState
+				if runErr == nil { item.Status = storage.TournamentCompleted }
+				loadErr = database.UpdateTournament(context.Background(), item)
+			}
+			if stateErr != nil { runErr = errors.Join(runErr, stateErr) }
+			if loadErr != nil { runErr = errors.Join(runErr, loadErr) }
+			reportErr := storage.ExportBracketHTML(filepath.Join(outputDirectory, "ikemen-ranking-bracket-report.html"), storage.BracketReport{GeneratedAt: time.Now(), Bracket: bracket})
+			runErr = errors.Join(runErr, reportErr)
+			fyne.Do(func() {
+				defer cancel()
+				tournamentCancel = nil; tournamentPause = nil; tournamentRunning = false
+				tournamentRunButton.Enable(); cancelTournamentButton.Hide()
+				pauseTournamentButton.Hide(); resumeTournamentButton.Hide()
+				if totalMatches > 0 { tournamentProgress.SetValue(float64(played) / float64(totalMatches)) }
+				tournamentProgressLabel.SetText(fmt.Sprintf("Bracket progress: %d/%d matches completed.", played, totalMatches))
+				if runErr != nil {
+					status.SetText("Bracket stopped. Completed matches and bracket progress were saved.")
+					dialog.ShowError(runErr, window)
+				} else {
+					champion := ""
+					if len(bracket.Rounds) > 0 && len(bracket.Rounds[len(bracket.Rounds)-1].Matches) > 0 { champion = bracket.Rounds[len(bracket.Rounds)-1].Matches[0].Winner }
+					rankingSummary.SetText("Champion: " + champion)
+					status.SetText(fmt.Sprintf("Bracket complete. HTML bracket report saved to %s.", outputDirectory))
+				}
+				refreshSavedTournaments()
+			})
+		}()
+	}
+
 	tournamentRunButton.OnTapped = func() {
 		if tournamentRunning {
 			return
@@ -440,6 +578,10 @@ func NewMainWindow(application fyne.App) fyne.Window {
 		rounds, err := strconv.Atoi(strings.TrimSpace(roundsToWin.Text))
 		if err != nil || rounds < 1 {
 			dialog.ShowInformation("Invalid rounds", "Rounds to win must be a whole number greater than 0.", window)
+			return
+		}
+		if tournamentFormat.Selected == "Single elimination (brackets)" {
+			startBracketTournament(participants, ai, rounds)
 			return
 		}
 		plannedMatches, err := tournament.GenerateMatches(participants)
