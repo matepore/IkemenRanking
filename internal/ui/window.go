@@ -223,6 +223,11 @@ func NewMainWindow(application fyne.App) fyne.Window {
 	}
 
 	validateInstallationPath := func() {
+		if tournamentRunning {
+			installationPathEntry.SetText(installationDir)
+			installationPathStatus.SetText("Finish or cancel the current tournament before changing installations.")
+			return
+		}
 		path := strings.TrimSpace(installationPathEntry.Text)
 		if path == "" {
 			clearInvalidInstallation("⚠ Invalid folder path. Enter an Ikemen GO installation folder.")
@@ -251,6 +256,7 @@ func NewMainWindow(application fyne.App) fyne.Window {
 	validateExecutablePath := func() {
 		if tournamentRunning {
 			executablePathEntry.SetText(executablePath)
+			executablePathStatus.SetText("Finish or cancel the current tournament before changing executables.")
 			return
 		}
 		path := strings.TrimSpace(executablePathEntry.Text)
@@ -543,7 +549,11 @@ func NewMainWindow(application fyne.App) fyne.Window {
 				}
 			}
 		}
-		tournamentProgress.SetValue(0)
+		if totalMatches > 0 {
+			tournamentProgress.SetValue(float64(completedMatches) / float64(totalMatches))
+		} else {
+			tournamentProgress.SetValue(0)
+		}
 		tournamentProgressLabel.SetText(fmt.Sprintf("Bracket progress: %d/%d matches completed.", completedMatches, totalMatches))
 		rankingSummary.SetText("Single-elimination bracket is running.")
 		status.SetText("Bracket tournament started.")
