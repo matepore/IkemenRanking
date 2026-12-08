@@ -436,3 +436,15 @@ recover decisions, constraints, current state, and the next concrete actions.
 - Added concurrency tests for round-robin worker bounds and default sequential behavior.
 - The previously acknowledged HTML bracket status label issue (completed tournament still showing **In Progress**) remains deferred, per the user's request.
 - The user has not yet tested this parallel execution implementation. Go tests, Windows GUI behavior, actual multiple-process startup, and resource usage remain to be verified.
+
+
+## 21. Progress reporting and concurrent match recovery
+
+- Round-robin progress UI now receives a UI update after every successfully completed or skipped matchup, instead of every 50 matchups. In concurrent mode, the scheduler consumes worker results as they arrive, persists each successful result serially, and invokes the progress callback immediately; it no longer waits for the slowest process in the batch before showing earlier completions.
+- Bracket execution likewise consumes and reports each completed match as it arrives within the current round. UI values are copied into local variables before scheduling Fyne callbacks to avoid reading mutable worker state later.
+- The retry checkbox now also retries unreadable or malformed match-log results, in addition to unexpected process exits. Invalid settings, cancellation, and other non-retryable setup/storage errors are not retried. Intermediate failed logs are removed before the next attempt; the final failed log remains available for diagnosis.
+- Match-log errors now include the underlying parser/read error as well as the preserved log path.
+- Added a regression test for retrying a malformed match log and confirming its intermediate log is removed.
+- User reported that multiple Ikemen GO instances launch correctly and produce correct match results. The user also reported that progress did not update during a run and that some instances displayed JSON-related confirmation/error dialogs. The progress issue is addressed in this change. The JSON dialogs are not yet diagnosed: the exact dialog text, engine log, Ikemen GO version/build, and whether the dialogs are engine-generated remain necessary to determine whether these are malformed match logs, engine configuration prompts, or shared-resource conflicts.
+- Options requiring manual validation with parallel processes: retry behavior under actual process crashes and malformed logs; pause between batches; cancel while processes are active; resume after interruption; replay of completed matchups; random/fixed stage selection; speed and rounds configuration; bracket round transitions; and behavior at high worker counts. Pause remains safe-boundary behavior: active fights finish before pausing. Cancellation uses the shared context and should terminate active child processes.
+- Automated tests and Windows GUI execution have not been run by the assistant. User should run `go test ./...` and perform targeted manual tests before considering this work complete.
