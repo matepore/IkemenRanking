@@ -230,3 +230,37 @@ func (database *Database) DeleteTournament(ctx context.Context, id string) error
 	}
 	return nil
 }
+
+ // CopyTournamentFights copies saved matchup results into another tournament.
+ // Existing destination results are preserved; source data is never modified.
+ func (database *Database) CopyTournamentFights(ctx context.Context, sourceID, destinationID string) error {
+	if strings.TrimSpace(sourceID) == "" || strings.TrimSpace(destinationID) == "" {
+		return fmt.Errorf("source and destination tournament IDs are required")
+	}
+	if sourceID == destinationID { return fmt.Errorf("source and destination tournaments must differ") }
+	tx, err := database.db.BeginTx(ctx, nil)
+	if err != nil { return fmt.Errorf("could not start result copy: %w", err) }
+	defer tx.Rollback()
+	var sourceExists, destinationExists int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM tournaments WHERE id = ?", sourceID).Scan(&sourceExists); err != nil {
+		return fmt.Errorf("could not verify source tournament: %w", err)
+	}
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM tournaments WHERE id = ?", destinationID).Scan(&destinationExists); err != nil {
+		return fmt.Errorf("could not verify destination tournament: %w", err)
+	}
+	if sourceExists == 0 || destinationExists == 0 { return fmt.Errorf("source or destination tournament does not exist") }
+	var sourceFormat, destinationFormat string
+	if err := tx.QueryRowContext(ctx, "SELECT format FROM tournaments WHERE id = ?", sourceID).Scan(&sourceFormat); err != nil { return err }
+	if err := tx.QueryRowContext(ctx, "SELECT format FROM tournaments WHERE id = ?", destinationID).Scan(&destinationFormat); err != nil { return err }
+	if sourceFormat != destinationFormat { return fmt.Errorf("cannot copy results between different tournament formats") }
+	_, err = tx.ExecContext(ctx, `INSERT INTO fights (
+		tournament_id, player1_key, player2_key, player1, player2, player1_wins,
+		player2_wins, draws, winner, is_draw, stage, updated_at
+	) SELECT ?, player1_key, player2_key, player1, player2, player1_wins,
+		player2_wins, draws, winner, is_draw, stage, updated_at
+	FROM fights WHERE tournament_id = ?
+	ON CONFLICT(tournament_id, player1_key, player2_key) DO NOTHING`, destinationID, sourceID)
+	if err != nil { return fmt.Errorf("could not copy saved matchup results: %w", err) }
+	if err := tx.Commit(); err != nil { return fmt.Errorf("could not commit result copy: %w", err) }
+	return nil
+}
