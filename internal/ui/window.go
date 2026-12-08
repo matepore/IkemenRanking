@@ -781,7 +781,6 @@ func NewMainWindow(application fyne.App) fyne.Window {
 			defer releaseInstallation()
 			defer database.Close()
 			lastProgress := tournament.Progress{Total: totalFightCount}
-			var progressExportErr error
 			records, runErr := tournament.RunPersistentWithControl(ctx, config, database, replay, ikemen.RunMatch, func(progress tournament.Progress) {
 				lastProgress = progress
 				// The fight has already been persisted when this callback runs.
@@ -801,23 +800,20 @@ func NewMainWindow(application fyne.App) fyne.Window {
 						progressExportErr = errors.Join(progressExportErr, updateErr)
 					}
 				}
-				// Avoid rebuilding large CSV/HTML reports after every fight.
-				// SQLite still receives every result immediately; reports refresh
-				// periodically and are always regenerated when the tournament ends.
-				if progress.Completed%1000 == 0 {
-					if _, err := exportGlobalRanking(context.Background(), database, outputDirectory, savedTournament.ID); err != nil {
-						progressExportErr = errors.Join(progressExportErr, err)
+				// Reports are generated once at completion. Rebuilding a report
+				// every N fights would repeatedly scan an ever-growing database
+				// and make million-match tournaments asymptotically slower.
+				if progress.Completed%50 == 0 || progress.Completed == progress.Total {
+					fyne.Do(func() {
+						if progress.Total > 0 {
+							tournamentProgress.SetValue(float64(progress.Completed) / float64(progress.Total))
+						}
+						tournamentProgressLabel.SetText(fmt.Sprintf(
+							"Tournament progress: %d/%d processed — played %d, skipped %d. %s vs %s",
+							progress.Completed, progress.Total, progress.Played, progress.Skipped,
+							progress.Match.Player1, progress.Match.Player2,
+						))
 					}
-				}
-				fyne.Do(func() {
-					if progress.Total > 0 {
-						tournamentProgress.SetValue(float64(progress.Completed) / float64(progress.Total))
-					}
-					tournamentProgressLabel.SetText(fmt.Sprintf(
-						"Tournament progress: %d/%d processed — played %d, skipped %d. %s vs %s",
-						progress.Completed, progress.Total, progress.Played, progress.Skipped,
-						progress.Match.Player1, progress.Match.Player2,
-					))
 				})
 			}, pauseController, func() {
 				fyne.Do(func() {
@@ -847,7 +843,7 @@ func NewMainWindow(application fyne.App) fyne.Window {
 				lifecycleErr = database.UpdateTournament(context.Background(), updatedTournament)
 			}
 			standings, finalExportErr := exportGlobalRanking(context.Background(), database, outputDirectory, savedTournament.ID)
-			exportErr := errors.Join(progressExportErr, finalExportErr, lifecycleErr)
+			exportErr := errors.Join(finalExportErr, lifecycleErr)
 
 			fyne.Do(func() {
 				defer cancel()
