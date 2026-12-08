@@ -17,12 +17,20 @@ standalone dark HTML ranking report. Bracket tournaments export a separate HTML
 bracket report and can be resumed after an interruption without redrawing the
 bracket or replaying completed matches.
 
-Multiple tournament windows can be opened from the **New tournament window**
-control. Each window has independent selections and controls. Different Ikemen
-GO installations can run tournaments concurrently; the application prevents
-two windows from starting a tournament against the same installation at once.
-Installation paths can be entered directly or selected with **Browse**; invalid
-paths are reported inline.
+The **Parallel matches** setting controls how many independent Ikemen GO
+processes are launched at once for one tournament. Round-robin matchups are
+scheduled in bounded batches, while bracket matches run concurrently within a
+round; the next bracket round waits for the previous round to finish. Results
+are persisted individually, and the tournament report is generated at the end.
+Higher concurrency values require more CPU, memory and GPU resources. The
+default is one process, preserving sequential execution.
+
+Multiple tournament windows can also be opened from the **New tournament
+window** control. Each window has independent selections and controls.
+Different Ikemen GO installations can run tournaments concurrently; the
+application prevents two windows from starting a separate tournament against
+the same installation at once. Installation paths can be entered directly or
+selected with **Browse**; invalid paths are reported inline.
 
 ## Development prerequisites
 
