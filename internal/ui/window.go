@@ -539,13 +539,6 @@ func NewMainWindow(application fyne.App) fyne.Window {
 			if err != nil { _ = database.Close(); dialog.ShowError(err, window); return }
 			config.TournamentID = savedTournament.ID
 		}
-		releaseInstallation, lockErr := tournament.AcquireInstallationRun(installationDir)
-		if lockErr != nil {
-			if resumeID == "" { _ = database.DeleteTournament(context.Background(), savedTournament.ID) }
-			_ = database.Close()
-			dialog.ShowInformation("Installation already in use", lockErr.Error(), window)
-			return
-		}
 		ctx, cancel := context.WithCancel(context.Background())
 		tournamentCancel = cancel
 		tournamentPause = nil
@@ -574,19 +567,14 @@ func NewMainWindow(application fyne.App) fyne.Window {
 		rankingSummary.SetText("Single-elimination bracket is running.")
 		status.SetText("Bracket tournament started.")
 		go func() {
-			defer releaseInstallation()
 			defer database.Close()
 			played := completedMatches
 			var lastResult ikemen.MatchResult
 			var persistErr error
-			runErr := tournament.RunBracket(ctx, &bracket, config, func(matchCtx context.Context, matchConfig ikemen.MatchConfig) (ikemen.MatchResult, error) {
-				result, matchErr := ikemen.RunMatch(matchCtx, matchConfig)
-				if matchErr == nil { lastResult = result }
-				return result, matchErr
-			}, func(roundIndex, matchIndex int, current tournament.Bracket) {
+			runErr := tournament.RunBracket(ctx, &bracket, config, ikemen.RunMatch, func(roundIndex, matchIndex int, result ikemen.MatchResult, current tournament.Bracket) {
 				match := current.Rounds[roundIndex].Matches[matchIndex]
 				played++
-				record := tournament.MatchRecord{Index: played, Match: tournament.Match{Player1: match.Player1, Player2: match.Player2}, Result: lastResult}
+				record := tournament.MatchRecord{Index: played, Match: tournament.Match{Player1: match.Player1, Player2: match.Player2}, Result: result}
 				if saveErr := database.UpsertFightForTournament(context.Background(), savedTournament.ID, record); saveErr != nil {
 					persistErr = errors.Join(persistErr, saveErr); cancel(); return
 				}
@@ -595,8 +583,10 @@ func NewMainWindow(application fyne.App) fyne.Window {
 				item, loadErr := database.GetTournament(context.Background(), savedTournament.ID)
 				if loadErr == nil { item.State = updatedState; loadErr = database.UpdateTournament(context.Background(), item) }
 				if loadErr != nil { persistErr = errors.Join(persistErr, loadErr); cancel(); return }
-				if reportErr := storage.ExportBracketHTML(filepath.Join(outputDirectory, "ikemen-ranking-bracket-report.html"), storage.BracketReport{GeneratedAt: time.Now(), Bracket: current}); reportErr != nil {
-					persistErr = errors.Join(persistErr, reportErr); cancel(); return
+				if played%32 == 0 {
+					if reportErr := storage.ExportBracketHTML(filepath.Join(outputDirectory, "ikemen-ranking-bracket-report.html"), storage.BracketReport{GeneratedAt: time.Now(), Bracket: current}); reportErr != nil {
+						persistErr = errors.Join(persistErr, reportErr); cancel(); return
+					}
 				}
 				fyne.Do(func() {
 					if totalMatches > 0 { tournamentProgress.SetValue(float64(played) / float64(totalMatches)) }
@@ -772,13 +762,6 @@ func NewMainWindow(application fyne.App) fyne.Window {
 			ConcurrentMatches: parseConcurrentMatches(concurrentMatches.Selected),
 		}
 		replay := replayPreviouslyCompleted.Checked
-		releaseInstallation, lockErr := tournament.AcquireInstallationRun(installationDir)
-		if lockErr != nil {
-			_ = database.DeleteTournament(context.Background(), savedTournament.ID)
-			_ = database.Close()
-			dialog.ShowInformation("Installation already in use", lockErr.Error(), window)
-			return
-		}
 		ctx, cancel := context.WithCancel(context.Background())
 		tournamentCancel = cancel
 		pauseController := &tournament.PauseController{}
@@ -818,9 +801,13 @@ func NewMainWindow(application fyne.App) fyne.Window {
 						progressExportErr = errors.Join(progressExportErr, updateErr)
 					}
 				}
-				// Refresh this tournament's report immediately after each completed matchup.
-				if _, err := exportGlobalRanking(context.Background(), database, outputDirectory, savedTournament.ID); err != nil {
-					progressExportErr = errors.Join(progressExportErr, err)
+				// Avoid rebuilding large CSV/HTML reports after every fight.
+				// SQLite still receives every result immediately; reports refresh
+				// periodically and are always regenerated when the tournament ends.
+				if progress.Completed%1000 == 0 {
+					if _, err := exportGlobalRanking(context.Background(), database, outputDirectory, savedTournament.ID); err != nil {
+						progressExportErr = errors.Join(progressExportErr, err)
+					}
 				}
 				fyne.Do(func() {
 					if progress.Total > 0 {
