@@ -338,6 +338,8 @@ func NewMainWindow(application fyne.App) fyne.Window {
 		savedTournamentDirectoryByLabel = make(map[string]string)
 		savedTournamentSelect.Options = nil
 		savedTournamentSelect.ClearSelected()
+		if resumeSavedTournamentButton != nil { resumeSavedTournamentButton.Disable() }
+		if deleteSavedTournamentButton != nil { deleteSavedTournamentButton.Disable() }
 		if installationDir == "" {
 			savedTournamentStatus.SetText("Select an Ikemen GO installation to inspect saved tournaments.")
 			return
