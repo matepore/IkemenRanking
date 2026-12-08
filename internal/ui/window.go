@@ -577,7 +577,6 @@ func NewMainWindow(application fyne.App) fyne.Window {
 			defer releaseInstallation()
 			defer database.Close()
 			played := completedMatches
-			var lastResult ikemen.MatchResult
 			var persistErr error
 			runErr := tournament.RunBracket(ctx, &bracket, config, ikemen.RunMatch, func(roundIndex, matchIndex int, result ikemen.MatchResult, current tournament.Bracket) {
 				match := current.Rounds[roundIndex].Matches[matchIndex]
