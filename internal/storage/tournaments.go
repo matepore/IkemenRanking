@@ -286,6 +286,7 @@ func (database *Database) DeleteTournament(ctx context.Context, id string) error
 	if err := json.Unmarshal([]byte(participantsJSON), &item.Participants); err != nil { return Tournament{}, fmt.Errorf("could not decode saved participants: %w", err) }
 	seen := make(map[string]struct{}, len(item.Participants)+len(participants))
 	for _, name := range item.Participants { seen[strings.ToLower(strings.TrimSpace(name))] = struct{}{} }
+	added := 0
 	for _, participant := range participants {
 		name := strings.TrimSpace(participant)
 		if name == "" { return Tournament{}, fmt.Errorf("participant names cannot be empty") }
@@ -293,8 +294,9 @@ func (database *Database) DeleteTournament(ctx context.Context, id string) error
 		if _, exists := seen[key]; exists { continue }
 		seen[key] = struct{}{}
 		item.Participants = append(item.Participants, name)
+		added++
 	}
-	if len(item.Participants) == len(seen) && len(seen) == 0 { return Tournament{}, fmt.Errorf("no participants available") }
+	if added == 0 { return Tournament{}, fmt.Errorf("at least one new participant is required") }
 	if len(item.Participants) < 2 { return Tournament{}, fmt.Errorf("at least two participants are required") }
 	item.Status = TournamentInProgress
 	item.State = json.RawMessage("{}")
