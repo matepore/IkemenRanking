@@ -571,8 +571,8 @@ func NewMainWindow(application fyne.App) fyne.Window {
 		rankingSummary.SetText("Single-elimination bracket is running.")
 		status.SetText("Bracket tournament started.")
 		go func() {
-			defer database.Close()
 			defer releaseInstallation()
+			defer database.Close()
 			played := completedMatches
 			var lastResult ikemen.MatchResult
 			var persistErr error
@@ -791,8 +791,8 @@ func NewMainWindow(application fyne.App) fyne.Window {
 		status.SetText("Tournament started.")
 
 		go func() {
-			defer database.Close()
 			defer releaseInstallation()
+			defer database.Close()
 			lastProgress := tournament.Progress{Total: totalFightCount}
 			var progressExportErr error
 			records, runErr := tournament.RunPersistentWithControl(ctx, config, database, replay, ikemen.RunMatch, func(progress tournament.Progress) {
