@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
 	"sync"
 	"strings"
 
@@ -240,14 +239,12 @@ func runConcurrentBatches(
 				results <- job
 			}()
 		}
-		wg.Wait()
-		close(results)
-		completed := make([]concurrentMatchResult, 0, len(batch))
-		for result := range results { completed = append(completed, result) }
-		sort.Slice(completed, func(i, j int) bool { return completed[i].index < completed[j].index })
-
 		var batchErr error
-		for _, result := range completed {
+		// Consume results as soon as each process finishes instead of waiting
+		// for the slowest process in the batch. Persistence and progress
+		// callbacks remain serialized on this scheduler goroutine.
+		for range batch {
+			result := <-results
 			if result.err != nil {
 				batchErr = errors.Join(batchErr, fmt.Errorf("fight %d of %d (%s vs %s) failed: %w",
 					result.index+1, len(matches), result.match.Player1, result.match.Player2, result.err))
@@ -277,6 +274,7 @@ func runConcurrentBatches(
 				onProgress(Progress{Completed: processed, Total: len(matches), Played: played, Skipped: skipped, Match: result.match})
 			}
 		}
+		wg.Wait()
 		return batchErr
 	}
 
