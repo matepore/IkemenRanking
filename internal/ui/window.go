@@ -432,53 +432,83 @@ func NewMainWindow(application fyne.App) fyne.Window {
 
 
 	startBracketTournament = func(participants []string, ai, rounds int, resumeID string) {
-		bracket, err := tournament.GenerateBracket(participants)
-		if err != nil { dialog.ShowError(err, window); return }
 		installationResultsDir, err := storage.EnsureInstallationResultsDir(installationDir)
 		if err != nil { dialog.ShowError(err, window); return }
 		outputDirectory, err := storage.EnsureTournamentFormatDir(installationResultsDir, storage.TournamentBrackets)
 		if err != nil { dialog.ShowError(err, window); return }
 		database, err := storage.OpenResultsDatabase(outputDirectory)
 		if err != nil { dialog.ShowError(err, window); return }
-		existing, err := database.ListTournaments(context.Background(), storage.TournamentBrackets)
-		if err != nil { _ = database.Close(); dialog.ShowError(err, window); return }
-		for _, item := range existing {
-			if item.Status == storage.TournamentInProgress {
+
+		var bracket tournament.Bracket
+		var config tournament.Config
+		var savedTournament storage.Tournament
+		if resumeID != "" {
+			savedTournament, err = database.GetTournament(context.Background(), resumeID)
+			if err != nil { _ = database.Close(); dialog.ShowError(err, window); return }
+			if savedTournament.Format != storage.TournamentBrackets || savedTournament.Status != storage.TournamentInProgress {
 				_ = database.Close()
-				dialog.ShowInformation("Bracket already in progress", "An unfinished bracket is already saved. Delete it from Saved tournaments before starting another bracket.", window)
+				dialog.ShowInformation("Bracket cannot be resumed", "The selected tournament is not an unfinished bracket.", window)
 				return
 			}
-		}
-		if len(existing) > 0 {
-			_ = database.Close()
-			dialog.ShowConfirm("Replace saved bracket?", "Starting a new bracket will replace the completed bracket and its saved results.", func(confirmed bool) {
-				if !confirmed { return }
-				db, openErr := storage.OpenResultsDatabase(outputDirectory)
-				if openErr != nil { dialog.ShowError(openErr, window); return }
-				for _, item := range existing {
-					if deleteErr := db.DeleteTournament(context.Background(), item.ID); deleteErr != nil {
-						_ = db.Close(); dialog.ShowError(deleteErr, window); return
-					}
+			snapshot, decodeErr := tournament.UnmarshalBracketState(savedTournament.State)
+			if decodeErr != nil { _ = database.Close(); dialog.ShowError(decodeErr, window); return }
+			bracket, config = snapshot.Bracket, snapshot.Config
+			if filepath.Clean(config.InstallationDir) != filepath.Clean(installationDir) {
+				_ = database.Close()
+				dialog.ShowInformation("Different installation", "This bracket belongs to a different Ikemen GO installation.", window)
+				return
+			}
+			if info, statErr := os.Stat(config.ExecutablePath); statErr != nil || !info.Mode().IsRegular() {
+				_ = database.Close()
+				dialog.ShowInformation("Executable unavailable", "The executable saved for this bracket cannot be found at its original path.", window)
+				return
+			}
+			config.TournamentID = savedTournament.ID
+			config.Participants = savedTournament.Participants
+			participants = savedTournament.Participants
+		} else {
+			bracket, err = tournament.GenerateBracket(participants)
+			if err != nil { _ = database.Close(); dialog.ShowError(err, window); return }
+			existing, listErr := database.ListTournaments(context.Background(), storage.TournamentBrackets)
+			if listErr != nil { _ = database.Close(); dialog.ShowError(listErr, window); return }
+			for _, item := range existing {
+				if item.Status == storage.TournamentInProgress {
+					_ = database.Close()
+					dialog.ShowInformation("Bracket already in progress", "An unfinished bracket is already saved. Resume or delete it before starting another bracket.", window)
+					return
 				}
-				_ = db.Close()
-				startBracketTournament(participants, ai, rounds, "")
-			}, window)
-			return
-		}
-		state, err := json.Marshal(bracket)
-		if err != nil { _ = database.Close(); dialog.ShowError(err, window); return }
-		savedTournament, err := database.CreateTournament(context.Background(), storage.Tournament{
-			Format: storage.TournamentBrackets,
-			Name: fmt.Sprintf("Single elimination %s", time.Now().Format("2006-01-02 15:04")),
-			Status: storage.TournamentInProgress, Participants: participants, State: state,
-		})
-		if err != nil { _ = database.Close(); dialog.ShowError(err, window); return }
-		config := tournament.Config{
-			InstallationDir: installationDir, TournamentID: savedTournament.ID,
-			ExecutablePath: executablePath, Participants: participants,
-			AILevel: ai, RoundsToWin: rounds, Stage: stagePaths[stage.Selected],
-			GameSpeed: gameSpeedValues[gameSpeed.Selected], GameSpeedMode: gameSpeedMode,
-			RetryOnCrash: retryCrashes.Checked,
+			}
+			if len(existing) > 0 {
+				_ = database.Close()
+				dialog.ShowConfirm("Replace saved bracket?", "Starting a new bracket will replace the completed bracket and its saved results.", func(confirmed bool) {
+					if !confirmed { return }
+					db, openErr := storage.OpenResultsDatabase(outputDirectory)
+					if openErr != nil { dialog.ShowError(openErr, window); return }
+					for _, item := range existing {
+						if deleteErr := db.DeleteTournament(context.Background(), item.ID); deleteErr != nil {
+							_ = db.Close(); dialog.ShowError(deleteErr, window); return
+						}
+					}
+					_ = db.Close()
+					startBracketTournament(participants, ai, rounds, "")
+				}, window)
+				return
+			}
+			config = tournament.Config{
+				InstallationDir: installationDir, ExecutablePath: executablePath, Participants: participants,
+				AILevel: ai, RoundsToWin: rounds, Stage: stagePaths[stage.Selected],
+				GameSpeed: gameSpeedValues[gameSpeed.Selected], GameSpeedMode: gameSpeedMode,
+				RetryOnCrash: retryCrashes.Checked,
+			}
+			initialState, stateErr := tournament.MarshalBracketState(bracket, config)
+			if stateErr != nil { _ = database.Close(); dialog.ShowError(stateErr, window); return }
+			savedTournament, err = database.CreateTournament(context.Background(), storage.Tournament{
+				Format: storage.TournamentBrackets,
+				Name: fmt.Sprintf("Single elimination %s", time.Now().Format("2006-01-02 15:04")),
+				Status: storage.TournamentInProgress, Participants: participants, State: initialState,
+			})
+			if err != nil { _ = database.Close(); dialog.ShowError(err, window); return }
+			config.TournamentID = savedTournament.ID
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		tournamentCancel = cancel
@@ -511,7 +541,7 @@ func NewMainWindow(application fyne.App) fyne.Window {
 				if saveErr := database.UpsertFightForTournament(context.Background(), savedTournament.ID, record); saveErr != nil {
 					persistErr = errors.Join(persistErr, saveErr); cancel(); return
 				}
-				updatedState, marshalErr := json.Marshal(current)
+				updatedState, marshalErr := tournament.MarshalBracketState(current, config)
 				if marshalErr != nil { persistErr = errors.Join(persistErr, marshalErr); cancel(); return }
 				item, loadErr := database.GetTournament(context.Background(), savedTournament.ID)
 				if loadErr == nil { item.State = updatedState; loadErr = database.UpdateTournament(context.Background(), item) }
@@ -526,7 +556,7 @@ func NewMainWindow(application fyne.App) fyne.Window {
 				})
 			})
 			if persistErr != nil { runErr = errors.Join(runErr, persistErr) }
-			finalState, stateErr := json.Marshal(bracket)
+			finalState, stateErr := tournament.MarshalBracketState(bracket, config)
 			item, loadErr := database.GetTournament(context.Background(), savedTournament.ID)
 			if stateErr == nil && loadErr == nil {
 				item.State = finalState
